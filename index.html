@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>単語カード</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://api.github.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121413" media="(prefers-color-scheme: dark)">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="単語カード">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<main id="app">
+
+  <section class="view" id="setup" hidden>
+    <form class="mid" id="setupForm">
+      <h1>同期の鍵</h1>
+      <p class="cap">GitHub で作った鍵をはりつけてください。<br>この端末では1回だけです。</p>
+      <label class="sr" for="key">鍵</label>
+      <input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="github_pat_…">
+      <p class="error" id="setupError" role="alert"></p>
+      <button class="btn main" id="connect" type="submit">つなぐ</button>
+      <button class="quiet" id="setupBack" type="button" hidden>もどる</button>
+    </form>
+  </section>
+
+  <section class="view" id="home" hidden>
+    <div class="scroll" id="sections"></div>
+    <div class="foot">
+      <button class="btn main two-line" id="resume" type="button"><span id="resumeName"></span><span id="resumeWhat"></span></button>
+      <button class="quiet small" id="syncBtn" type="button"></button>
+    </div>
+  </section>
+
+  <section class="view" id="section" hidden>
+    <div class="bar">
+      <button class="icon up" type="button" aria-label="もどる"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <p id="secName"></p>
+      <button class="quiet" id="listBtn" type="button">一覧</button>
+    </div>
+    <div class="mid">
+      <p class="cap" id="secCap"></p>
+      <p class="big"><span id="secNum">0</span><span class="of" id="secOf"></span></p>
+      <p class="cap" id="secNote"></p>
+    </div>
+    <div class="foot">
+      <button class="btn" id="goFirst" type="button"></button>
+      <button class="btn" id="goStudy" type="button"></button>
+    </div>
+  </section>
+  <section class="view" id="study" hidden>
+    <div class="bar">
+      <button class="icon up" type="button" aria-label="やめる"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <p>覚える</p>
+      <button class="quiet" id="cover" type="button" aria-pressed="false">意味をかくす</button>
+    </div>
+    <div class="timer"><p class="time"></p><div class="track"><i></i></div></div>
+    <div class="scroll"><ul class="list" id="studyRows"></ul></div>
+    <div class="foot"><button class="btn" id="toTest" type="button">テストへ</button></div>
+  </section>
+
+  <section class="view" id="ready" hidden>
+    <button class="mid" id="readyGo" type="button">
+      <span class="cap">テスト 1分</span>
+      <span class="big" id="readyNum">3</span>
+    </button>
+  </section>
+
+  <section class="view" id="card" hidden>
+    <div class="bar">
+      <button class="icon up" type="button" aria-label="やめる"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <p id="count"></p>
+      <button class="quiet" id="undo" type="button">1つ戻す</button>
+    </div>
+    <div class="timer" id="testTimer"><p class="time"></p><div class="track"><i></i></div></div>
+    <div class="stage" id="stage">
+      <div class="face" id="face">
+        <span class="stamp no" aria-hidden="true">言えない</span>
+        <span class="stamp yes" aria-hidden="true">言えた</span>
+        <p class="no" id="no-of"></p>
+        <p class="word" id="word" lang="en"></p>
+        <div class="back" id="back" aria-live="polite">
+          <div class="mean" id="mean"></div>
+          <button class="quiet" id="speak" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/></svg>発音</button>
+          <div class="dots" id="dots" role="img"></div>
+        </div>
+      </div>
+    </div>
+    <div class="foot">
+      <button class="btn" id="reveal" type="button">タップで意味</button>
+      <div class="two" id="judge" hidden>
+        <button class="btn" id="no" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>言えない</button>
+        <button class="btn main" id="yes" type="button">言えた<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+      </div>
+    </div>
+  </section>
+
+  <section class="view" id="end" hidden>
+    <div class="bar"><span></span><span></span><button class="quiet" id="endUndo" type="button">1つ戻す</button></div>
+    <div class="scroll">
+      <div class="score">
+        <p class="cap" id="endCap"></p>
+        <p class="big"><span id="endOk">0</span><span class="of" id="endOf"></span></p>
+        <p class="cap" id="endNote"></p>
+      </div>
+      <div class="part" id="endDone" hidden><h2 class="good">5回できて、外れた単語</h2><ul class="list"></ul></div>
+      <div class="part" id="endMiss" hidden><h2 class="bad"></h2><ul class="list"></ul></div>
+      <div class="part" id="endGood" hidden><h2>言えた単語</h2><ul class="list"></ul></div>
+      <div class="part" id="endRest" hidden><h2>時間内に出なかった単語</h2><ul class="list"></ul></div>
+    </div>
+    <div class="foot">
+      <button class="btn main" id="more" type="button"></button>
+      <button class="btn" id="finish" type="button">おわる</button>
+    </div>
+  </section>
+  <section class="view" id="list" hidden>
+    <div class="bar">
+      <button class="icon up" type="button" aria-label="もどる"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <p id="listName"></p>
+      <span></span>
+    </div>
+    <div class="seg" role="group" aria-label="一覧の切りかえ">
+      <button id="tabMiss" type="button"></button>
+      <button id="tabDone" type="button"></button>
+      <button id="tabNew" type="button"></button>
+    </div>
+    <div class="scroll"><ul class="list" id="rows"></ul><p class="cap empty" id="rowsEmpty" hidden></p></div>
+  </section>
+
+</main>
+<div class="toast" id="toast" role="status" hidden><span></span><button type="button" hidden></button></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

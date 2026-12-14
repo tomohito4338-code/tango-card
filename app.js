@@ -1,0 +1,828 @@
+import { GOAL, STUDY_MS, TEST_MS, cleanWords, clock, having, pickStudy, progress, sectionsOf, tally, testOrder } from './logic.js';
+import { openStore } from './store.js';
+import { runSync } from './sync.js';
+
+const $ = id => document.getElementById(id);
+const LOCAL = location.hostname === 'localhost';
+const DEMO = document.getElementById('demo-data'); // デモ版のページにだけある
+const REPO = 'tango-data';
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+
+let store;
+let words = [];
+let sections = []; // 学習する枠（まとめて、でる度A、でる度B……）
+let sec = null; // 今いる枠
+let state = new Map();
+let round = null; // { mode: 'first' | 'test', items, answers: [{ w, k, i }], cleared, late, before }
+let studying = []; // 覚えている語
+let open = false; // 意味が出ているか
+let busy = false; // カードが動いている間
+let tab = 'miss';
+let lastTime = 0;
+
+/* ---------- 記録 ---------- */
+
+function newId() {
+  return Math.random().toString(36).slice(2, 8).padEnd(6, '0');
+}
+
+function record(k, fields) {
+  // 同じ端末の記録は、必ず押した順に並ぶようにする
+  lastTime = Math.max(Date.now(), lastTime + 1);
+  const e = { i: `${store.get('device')}-${lastTime.toString(36)}${newId()}`, t: lastTime, k, ...fields };
+  store.add(e).catch(() => toast('この端末に記録できませんでした'));
+  recount();
+  return e.i;
+}
+
+function recount() {
+  state = tally(words, store.events());
+}
+
+function loadWords() {
+  const data = store.get('words') ?? { words: [], books: [] };
+  words = data.words;
+  sections = sectionsOf(data);
+  sec = sections.find(s => s.key === sec?.key) ?? null;
+  recount();
+}
+
+/* ---------- 意味（文字か、単語帳の紙面） ---------- */
+
+const PAGE = 960; // 切り出した紙面の、いちばん広いときの幅。字の大きさをそろえるのに使う
+const urls = new Map(); // 語のid → 画像の場所。たまりすぎないように、古いものから捨てる
+
+async function picUrl(id) {
+  if (urls.has(id)) return urls.get(id);
+  const blob = await store.pic(id);
+  if (!blob) return '';
+  if (urls.has(id)) return urls.get(id);
+  const url = URL.createObjectURL(blob);
+  urls.set(id, url);
+  if (urls.size > 80) {
+    const [old, first] = urls.entries().next().value;
+    URL.revokeObjectURL(first);
+    urls.delete(old);
+  }
+  return url;
+}
+
+// 意味を box に入れる。zoom は、短い意味を大きく見せるときの上限
+function putMeaning(box, w, zoom = 0) {
+  box.textContent = w.ja;
+  if (!w.pic) return;
+  box.dataset.id = w.id;
+  picUrl(w.id).then(url => {
+    if (box.dataset.id !== w.id) return;
+    if (!url) {
+      box.textContent = '意味をまだ受け取っていません。電波のある所で、はじめの画面を開いておいてください';
+      return;
+    }
+    const img = new Image();
+    img.alt = `${w.no} ${w.en} の意味（単語帳の紙面）`;
+    img.draggable = false;
+    img.onload = () => {
+      const wide = box.clientWidth || 320;
+      const scale = Math.min(Math.max(wide / PAGE, zoom), wide / img.naturalWidth);
+      img.style.width = `${Math.round(img.naturalWidth * scale)}px`;
+    };
+    img.src = url;
+    box.replaceChildren(img);
+  });
+}
+
+/* ---------- 画面の切りかえ ---------- */
+
+// はじめ（0）→ 枠（1）→ 学習や一覧（2）の3段。スマホの「戻る」で1段ずつ戻る
+const LEVEL = { home: 0, section: 1, study: 2, ready: 2, card: 2, end: 2, list: 2 };
+let view = '';
+
+function show(id) {
+  view = id;
+  for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== id;
+  hideToast();
+  if (!['study', 'ready', 'card'].includes(id)) { stopClock(); keepAwake(false); }
+  ({ home: drawHome, section: drawSection, study: drawStudy, card: drawCard, end: drawEnd, list: drawList })[id]?.();
+}
+
+function enter(id) {
+  try {
+    for (let n = (history.state?.level ?? 0) + 1; n <= LEVEL[id]; n++) history.pushState({ level: n }, '');
+  } catch { /* 戻るボタンが使えないだけなので、そのまま進む */ }
+  show(id);
+}
+
+function leave() {
+  if (history.state?.level) history.back();
+  else show(LEVEL[view] === 2 ? 'section' : 'home');
+}
+
+addEventListener('popstate', () => {
+  if (!store || view === 'setup') return;
+  show(history.state?.level && sec ? 'section' : 'home');
+  syncSoon();
+});
+
+for (const b of document.querySelectorAll('.up')) b.onclick = leave;
+/* ---------- 時間 ---------- */
+
+let running = null; // { total, left, until, end, tick }
+
+function startClock(total, end) {
+  stopClock();
+  running = { total, left: total, until: Date.now() + total, end };
+  running.tick = setInterval(tickClock, 200);
+  tickClock();
+}
+
+function tickClock() {
+  if (!running || !running.until) return;
+  running.left = Math.max(0, running.until - Date.now());
+  drawClock(running.left, running.total);
+  if (running.left === 0) {
+    const { end } = running;
+    stopClock();
+    end();
+  }
+}
+
+function drawClock(left, total) {
+  for (const box of document.querySelectorAll('.timer')) {
+    box.querySelector('.time').textContent = clock(left);
+    box.querySelector('.track i').style.transform = `scaleX(${left / total})`;
+    box.classList.toggle('late', left <= 10000);
+  }
+}
+
+function stopClock() {
+  if (running) clearInterval(running.tick);
+  running = null;
+}
+
+// 画面をはなれている間は、時間を止めておく
+function pauseClock(stop) {
+  if (!running) return;
+  if (stop) { tickClock(); if (running) running.until = 0; }
+  else if (!running.until) { running.until = Date.now() + running.left; }
+}
+
+let lock = null;
+
+// 覚えている間に、画面が暗くならないようにする（使えない端末では何もしない）
+async function keepAwake(on) {
+  try {
+    if (on && !lock) {
+      lock = await navigator.wakeLock?.request('screen') ?? null;
+      lock?.addEventListener('release', () => { lock = null; });
+    } else if (!on && lock) {
+      await lock.release();
+    }
+  } catch { lock = null; }
+}
+
+/* ---------- はじめ（学習する枠を選ぶ） ---------- */
+
+// その枠で、次にすること
+function nextOf(n) {
+  if (n.new) return n.new === n.total ? '1周を始める' : '1周の続き';
+  return n.miss ? '覚える 2分 → テスト 1分' : '';
+}
+
+function drawHome() {
+  const box = $('sections');
+  const many = new Set(sections.map(s => s.book)).size > 1;
+  const names = new Map((store.get('words')?.books ?? []).map(b => [b.id, b.name]));
+  box.replaceChildren();
+  let last = '';
+  for (const s of sections) {
+    if (many && s.book !== last && s.whole) {
+      const h = document.createElement('h2');
+      h.textContent = names.get(s.book);
+      box.append(h);
+    }
+    last = s.book;
+    box.append(sectionButton(s));
+  }
+  if (!sections.length) {
+    const p = document.createElement('p');
+    p.className = 'cap empty';
+    p.textContent = 'まだ単語が入っていません';
+    box.append(p);
+  }
+
+  // 前の続き。終わっていたら、次のでる度へ進む
+  const todo = s => nextOf(progress(s.words, state));
+  const parts = sections.filter(s => !s.whole);
+  const before = sections.find(s => s.key === store.get('last'));
+  const go = before && todo(before) ? before : parts.find(todo);
+  $('resume').hidden = !go;
+  if (go) {
+    $('resumeName').textContent = go.name;
+    $('resumeWhat').textContent = todo(go);
+    $('resume').onclick = () => { choose(go); start(); };
+  }
+  drawSync();
+}
+
+function sectionButton(s) {
+  const n = progress(s.words, state);
+  const seen = n.total - n.new;
+  const el = document.createElement('button');
+  el.type = 'button';
+  el.className = s.whole ? 'sec whole' : 'sec';
+  const add = (cls, text) => {
+    const x = document.createElement('span');
+    x.className = cls;
+    x.textContent = text;
+    el.append(x);
+    return x;
+  };
+  add('name', s.name);
+  add(n.miss ? 'miss' : 'miss good', n.miss ? `できなかった ${n.miss}` : n.new ? '' : '全部できた');
+  add('lap', n.new ? `1周 ${seen} / ${n.total}` : `1周ずみ（${n.total}）`);
+  const bar = document.createElement('i');
+  bar.style.transform = `scaleX(${seen / n.total})`;
+  add('track', '').append(bar);
+  el.onclick = () => { choose(s); enter('section'); };
+  return el;
+}
+
+function choose(s) {
+  sec = s;
+  store.set('last', s.key);
+}
+
+/* ---------- 枠の中（でる度A など） ---------- */
+
+function drawSection() {
+  const n = progress(sec.words, state);
+  const seen = n.total - n.new;
+  $('secName').textContent = sec.name;
+  $('secCap').textContent = n.new ? '1周で見た単語' : 'できなかった単語';
+  $('secNum').textContent = n.new ? seen : n.miss;
+  $('secOf').textContent = n.new ? ` / ${n.total}` : '';
+  $('secNote').textContent = n.new
+    ? (n.miss ? `できなかった単語 ${n.miss}` : '')
+    : n.miss ? (n.done ? `5回できて外れた単語 ${n.done}` : '') : '全部できました';
+  $('goFirst').hidden = !n.new;
+  $('goFirst').textContent = seen ? '1周の続き' : '1周を始める';
+  $('goFirst').className = 'btn main';
+  $('goStudy').hidden = !n.miss;
+  $('goStudy').textContent = '覚える 2分 → テスト 1分';
+  $('goStudy').className = n.new ? 'btn' : 'btn main';
+}
+
+function start() {
+  if (progress(sec.words, state).new) startFirst();
+  else startStudy();
+}
+
+$('goFirst').onclick = () => startFirst();
+$('goStudy').onclick = () => startStudy();
+$('listBtn').onclick = () => { tab = having(sec.words, state, 'miss').length ? 'miss' : 'new'; enter('list'); };
+
+/* ---------- 1周 ---------- */
+
+function startFirst() {
+  const items = having(sec.words, state, 'new');
+  if (!items.length) return show('section');
+  round = { mode: 'first', items, answers: [], cleared: new Set(), late: false, before: sec.words.length - items.length };
+  open = false;
+  keepAwake(true);
+  enter('card');
+}
+/* ---------- 覚える ---------- */
+
+function startStudy() {
+  studying = pickStudy(sec.words, state);
+  if (!studying.length) return show('section');
+  cover(false);
+  keepAwake(true);
+  enter('study');
+  startClock(STUDY_MS, startReady);
+}
+
+function drawStudy() {
+  $('studyRows').replaceChildren(...studying.map(w => {
+    const li = wordRow(w, dots(state.get(w.id).count));
+    const en = li.querySelector('.en');
+    const ja = li.querySelector('.ja');
+    if (canSpeak) {
+      const say = document.createElement('button');
+      say.type = 'button';
+      say.className = 'say';
+      say.append(...en.childNodes, $('speak').querySelector('svg').cloneNode(true));
+      say.setAttribute('aria-label', `${w.en} の発音を聞く`);
+      say.onclick = () => speak(w.en);
+      en.append(say);
+    }
+    ja.onclick = () => ja.classList.toggle('peek');
+    return li;
+  }));
+  $('studyRows').parentElement.scrollTop = 0;
+}
+
+function cover(on) {
+  $('study').classList.toggle('covered', on);
+  $('cover').setAttribute('aria-pressed', String(on));
+  $('cover').textContent = on ? '意味を出す' : '意味をかくす';
+  for (const ja of document.querySelectorAll('#studyRows .peek')) ja.classList.remove('peek');
+}
+
+$('cover').onclick = () => cover(!$('study').classList.contains('covered'));
+$('toTest').onclick = () => startReady();
+
+/* ---------- テスト ---------- */
+
+let readyTimer;
+
+function startReady() {
+  stopClock();
+  enter('ready');
+  let n = 3;
+  $('readyNum').textContent = n;
+  $('readyGo').focus({ preventScroll: true });
+  clearInterval(readyTimer);
+  readyTimer = setInterval(() => {
+    if ($('ready').hidden) return clearInterval(readyTimer);
+    if (document.hidden) return undefined;
+    n -= 1;
+    if (n > 0) $('readyNum').textContent = n;
+    else startTest();
+    return undefined;
+  }, 800);
+}
+
+$('readyGo').onclick = () => startTest();
+
+function startTest() {
+  clearInterval(readyTimer);
+  round = { mode: 'test', items: testOrder(studying), answers: [], cleared: new Set(), late: false, before: 0 };
+  open = false;
+  enter('card');
+  // 時間になっても、出ているカードには答えられる。答えたら終わる
+  startClock(TEST_MS, () => { round.late = true; });
+}
+
+/* ---------- カード ---------- */
+
+function drawCard() {
+  const at = round.answers.length;
+  const word = round.items[at];
+  const test = round.mode === 'test';
+  $('count').textContent = `${round.before + at + 1} / ${round.before + round.items.length}`;
+  $('testTimer').hidden = !test;
+  $('dots').hidden = !test;
+  $('undo').style.visibility = at ? 'visible' : 'hidden';
+  $('no-of').textContent = word.no;
+  $('word').textContent = word.en;
+  $('word').classList.toggle('long', word.en.length > 13);
+  drawDots(state.get(word.id)?.count ?? 0);
+  const next = round.items[at + 1];
+  if (next?.pic) picUrl(next.id); // 次の意味を先に読んでおく
+  setOpen(open);
+}
+
+function setOpen(on) {
+  open = on;
+  $('card').classList.toggle('open', on);
+  const mean = $('mean');
+  delete mean.dataset.id;
+  mean.replaceChildren();
+  if (on) putMeaning(mean, round.items[round.answers.length], 0.5);
+  $('reveal').hidden = on;
+  $('judge').hidden = !on;
+}
+
+function dots(n, box = document.createElement('div')) {
+  box.className = 'dots';
+  box.setAttribute('role', 'img');
+  box.setAttribute('aria-label', `${GOAL}回のうち${n}回できた`);
+  box.replaceChildren(...Array.from({ length: GOAL }, (_, i) => {
+    const d = document.createElement('i');
+    if (i < n) d.className = 'on';
+    return d;
+  }));
+  return box;
+}
+
+function drawDots(n) {
+  dots(n, $('dots'));
+}
+
+async function answer(ok) {
+  if (busy || !open) return;
+  busy = true;
+  const test = round.mode === 'test';
+  const word = round.items[round.answers.length];
+  const k = test ? (ok ? 'ok' : 'ng') : (ok ? 'know' : 'miss');
+  const i = record(k, { w: word.id });
+  round.answers.push({ w: word.id, k, i });
+  if (test) drawDots(state.get(word.id)?.count ?? 0);
+  const cleared = k === 'ok' && state.get(word.id)?.status === 'done';
+  if (cleared) round.cleared.add(word.id);
+  await flyOut(ok, k === 'ok' ? 130 : 0);
+  open = false;
+  busy = false;
+  if ($('card').hidden) return; // 動いている間に「やめる」を押したとき
+  syncSoon(15000); // 終わったときは、drawEnd がすぐに送る
+  if (round.late || round.answers.length >= round.items.length) enter('end');
+  else drawCard();
+  if (cleared) toast(`${word.en} は5回できました`);
+}
+
+function undo() {
+  if (busy || !round?.answers.length) return;
+  const last = round.answers.pop();
+  record('undo', { o: last.i });
+  round.cleared.delete(last.w);
+  open = true;
+  const ended = !$('end').hidden;
+  enter('card');
+  // 終わったあとに戻したときは、その1枚だけを答え直す
+  if (ended && round.mode === 'test') { round.late = true; drawClock(0, TEST_MS); }
+}
+
+// 「タップで意味」を2度押ししたとき、同じ場所に出る「言えた」「言えない」まで押さないようにする
+let openedAt = 0;
+$('reveal').onclick = e => { openedAt = e.timeStamp; setOpen(true); };
+$('yes').onclick = e => { if (e.timeStamp - openedAt > 300) answer(true); };
+$('no').onclick = e => { if (e.timeStamp - openedAt > 300) answer(false); };
+$('undo').onclick = undo;
+$('endUndo').onclick = undo;
+
+/* 払う動き */
+
+const stage = $('stage');
+const face = $('face');
+let drag = null;
+
+function place(x) {
+  face.style.transform = x ? `translateX(${x}px) rotate(${x / 28}deg)` : '';
+  const pull = Math.min(Math.abs(x) / 80, 1);
+  document.querySelector('.stamp.yes').style.opacity = x > 0 ? pull : 0;
+  document.querySelector('.stamp.no').style.opacity = x < 0 ? pull : 0;
+}
+
+async function flyOut(ok, wait) {
+  const x = parseFloat(face.style.transform.slice(11)) || 0;
+  const to = (ok ? 1 : -1) * (stage.clientWidth + 80);
+  if (!calm.matches) {
+    if (wait) await new Promise(r => setTimeout(r, wait));
+    const anim = face.animate(
+      [{ transform: `translateX(${x}px) rotate(${x / 28}deg)`, opacity: 1 }, { transform: `translateX(${to}px) rotate(${to / 28}deg)`, opacity: 0 }],
+      { duration: 170, easing: 'ease-in' },
+    );
+    // 画面が裏に回ると動きが止まることがあるので、待ちすぎない
+    await Promise.race([anim.finished.catch(() => {}), new Promise(r => setTimeout(r, 400))]);
+    anim.cancel();
+  }
+  place(0);
+}
+
+stage.addEventListener('pointerdown', e => {
+  if (busy || !e.isPrimary || e.button || e.target.closest('button')) return;
+  drag = { x: e.clientX, y: e.clientY, t: e.timeStamp, moved: false };
+  stage.setPointerCapture(e.pointerId);
+});
+
+stage.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x;
+  if (Math.hypot(dx, e.clientY - drag.y) > 10) drag.moved = true;
+  if (open && drag.moved) place(dx);
+});
+
+stage.addEventListener('pointerup', e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x;
+  const speed = Math.abs(dx) / Math.max(e.timeStamp - drag.t, 1);
+  const { moved } = drag;
+  drag = null;
+  if (!open) return setOpen(true);
+  if (moved && (Math.abs(dx) > 80 || (Math.abs(dx) > 30 && speed > 0.5))) return answer(dx > 0);
+  place(0);
+});
+
+stage.addEventListener('pointercancel', () => { drag = null; place(0); });
+
+addEventListener('keydown', e => {
+  if ($('card').hidden || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!open && (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowRight' || e.key === 'ArrowDown')) {
+    e.preventDefault();
+    setOpen(true);
+  } else if (open && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+    e.preventDefault();
+    answer(e.key === 'ArrowRight');
+  } else if (e.key === 'Backspace') {
+    e.preventDefault();
+    undo();
+  }
+});
+
+/* 発音。スマホやパソコンに入っている声を使うので、電波がなくても鳴ることが多い */
+
+const canSpeak = 'speechSynthesis' in window;
+$('speak').hidden = !canSpeak;
+if (canSpeak) speechSynthesis.getVoices();
+
+function speak(en) {
+  const say = new SpeechSynthesisUtterance(en.replace(/[~〜～…()（）[\]]/g, ' '));
+  say.lang = 'en-US';
+  const voice = speechSynthesis.getVoices()
+    .find(v => v.localService && /^en[-_]US/i.test(v.lang) && /Samantha|Ava|Allison|Aria|Jenny|Zira/.test(v.name));
+  if (voice) say.voice = voice;
+  say.rate = 0.9;
+  speechSynthesis.cancel();
+  speechSynthesis.speak(say);
+}
+
+$('speak').onclick = () => speak(round.items[round.answers.length].en);
+
+/* ---------- おわり ---------- */
+
+// 一覧は長くなるので、意味は見える所に来てから読む
+const waiting = new WeakMap();
+const eye = new IntersectionObserver(list => {
+  for (const e of list) {
+    if (!e.isIntersecting) continue;
+    eye.unobserve(e.target);
+    putMeaning(e.target, waiting.get(e.target));
+  }
+}, { rootMargin: '400px' });
+
+function watch(box, w) {
+  if (!w.pic) { box.textContent = w.ja; return; }
+  waiting.set(box, w);
+  eye.observe(box);
+}
+
+function wordRow(w, right) {
+  const li = document.createElement('li');
+  const box = document.createElement('div');
+  const en = document.createElement('p');
+  en.className = 'en';
+  en.lang = 'en';
+  en.textContent = w.en;
+  if (w.no) {
+    const no = document.createElement('span');
+    no.className = 'no';
+    no.textContent = w.no;
+    en.append(no);
+  }
+  const ja = document.createElement('div');
+  ja.className = 'ja';
+  box.append(en);
+  li.append(box);
+  if (right) li.append(right);
+  // 紙面は横いっぱいに使うので、単語の下の段に置く
+  if (w.pic) { li.className = 'pic'; li.append(ja); } else { box.append(ja); }
+  watch(ja, w);
+  return li;
+}
+
+function drawEnd() {
+  const test = round.mode === 'test';
+  const kindOf = new Map(round.answers.map(a => [a.w, a.k]));
+  const pick = f => round.items.filter(w => f(kindOf.get(w.id), w));
+  const n = progress(sec.words, state);
+  const missLeft = n.miss;
+
+  // 1周は何日かに分けて進めるので、終わったときは枠の全体を出す
+  $('endCap').textContent = test ? 'テストで言えた単語' : `${sec.name}の1周が終わりました。言えた単語`;
+  $('endOk').textContent = test ? pick(k => k === 'ok').length : n.know;
+  $('endOf').textContent = ` / ${test ? round.answers.length : n.total}`;
+  $('endNote').textContent = test ? `できなかった単語は、あと ${missLeft}` : missLeft ? '' : 'できなかった単語はありません';
+
+  const part = (id, list, right) => {
+    $(id).hidden = !list.length;
+    $(id).querySelector('ul').replaceChildren(...list.map(w => wordRow(w, right && right(w))));
+  };
+  const count = w => dots(state.get(w.id).count);
+  $('endMiss').querySelector('h2').textContent = test ? '言えなかった単語' : 'できなかった単語';
+  part('endDone', pick((k, w) => round.cleared.has(w.id)));
+  part('endMiss', test ? pick(k => k === 'ng') : having(sec.words, state, 'miss'), count);
+  part('endGood', test ? pick((k, w) => k === 'ok' && !round.cleared.has(w.id)) : [], count);
+  part('endRest', test ? pick(k => !k) : [], count);
+
+  $('more').hidden = !missLeft;
+  $('more').textContent = test ? 'もう1回（2分＋1分）' : '覚える 2分 → テスト 1分';
+  $('end').querySelector('.scroll').scrollTop = 0;
+  syncSoon();
+}
+
+$('finish').onclick = leave;
+$('more').onclick = () => startStudy();
+
+/* ---------- 一覧 ---------- */
+
+function drawList() {
+  const groups = {
+    miss: having(sec.words, state, 'miss'),
+    done: sec.words.filter(w => ['done', 'know'].includes(state.get(w.id).status)),
+    new: having(sec.words, state, 'new'),
+  };
+  $('listName').textContent = sec.name;
+  if (tab === 'new' && !groups.new.length) tab = 'miss';
+  const names = { miss: 'できなかった', done: 'できた', new: 'まだ' };
+  for (const [id, key] of [['tabMiss', 'miss'], ['tabDone', 'done'], ['tabNew', 'new']]) {
+    $(id).textContent = `${names[key]} ${groups[key].length}`;
+    $(id).setAttribute('aria-pressed', String(tab === key));
+  }
+  $('tabNew').hidden = !groups.new.length;
+  $('rows').replaceChildren(...groups[tab].map(w => {
+    if (tab === 'miss') return wordRow(w, dots(state.get(w.id).count));
+    if (tab === 'new') return wordRow(w);
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.textContent = '戻す';
+    back.setAttribute('aria-label', `${w.en} を、できなかった単語に戻す`);
+    back.onclick = () => {
+      const i = record('restore', { w: w.id });
+      drawList();
+      toast(`${w.en} を、できなかった単語に戻しました`, '取り消す', () => { record('undo', { o: i }); drawList(); });
+      syncSoon(5000);
+    };
+    return wordRow(w, back);
+  }));
+  $('rowsEmpty').hidden = groups[tab].length > 0;
+  $('rowsEmpty').textContent = tab === 'miss' ? 'できなかった単語はありません' : 'まだありません';
+}
+
+$('tabMiss').onclick = () => { tab = 'miss'; drawList(); };
+$('tabDone').onclick = () => { tab = 'done'; drawList(); };
+$('tabNew').onclick = () => { tab = 'new'; drawList(); };
+
+/* ---------- お知らせ ---------- */
+
+let toastTimer;
+
+function toast(text, label, act) {
+  const box = $('toast');
+  const btn = box.querySelector('button');
+  box.querySelector('span').textContent = text;
+  btn.hidden = !label;
+  btn.textContent = label ?? '';
+  btn.onclick = () => { hideToast(); act?.(); };
+  box.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, label ? 5000 : 1800);
+}
+
+function hideToast() {
+  clearTimeout(toastTimer);
+  $('toast').hidden = true;
+}
+
+/* ---------- 同期 ---------- */
+
+const TROUBLE = {
+  key: '同期の鍵が使えません。鍵を入れ直す',
+  denied: '同期の鍵が使えません。鍵を入れ直す',
+  missing: '同期の鍵が使えません。鍵を入れ直す',
+  busy: '同期できませんでした。もう一度',
+  error: '同期できませんでした。もう一度',
+};
+
+let syncing = null;
+let syncAgain = false;
+let syncTimer;
+let trouble = '';
+let loading = ''; // 意味の紙面を受け取っている間の進みぐあい
+
+function drawSync() {
+  const btn = $('syncBtn');
+  const wait = store.pending().length;
+  btn.hidden = Boolean(DEMO);
+  if (syncing) btn.textContent = loading || '同期しています';
+  else if (TROUBLE[trouble]) btn.textContent = TROUBLE[trouble];
+  else if (trouble === 'offline' && wait) btn.textContent = `電波があるときに送ります（${wait}件）`;
+  else if (trouble === 'offline') btn.textContent = '電波がないので、この端末だけで動いています';
+  else btn.textContent = wait ? `まだ送っていない記録 ${wait}件` : '同期ずみ';
+}
+
+function syncSoon(ms = 0) {
+  if (DEMO || !store?.get('cfg')) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(syncNow, ms);
+}
+
+function showLoading(n, all) {
+  loading = `単語帳の意味を受け取っています ${n} / ${all}`;
+  if (view === 'home') drawSync();
+  if (view === 'setup') $('connect').textContent = `受け取っています ${n} / ${all}`;
+}
+
+async function syncNow() {
+  clearTimeout(syncTimer);
+  if (syncing) { syncAgain = true; return syncing; }
+  syncing = (async () => {
+    try {
+      await runSync(store, store.get('cfg'), showLoading);
+      trouble = '';
+    } catch (e) {
+      trouble = e.kind ?? 'error';
+    }
+  })();
+  if (!$('home').hidden) drawSync();
+  await syncing;
+  syncing = null;
+  loading = '';
+  loadWords();
+  if (!$('home').hidden) drawHome();
+  if (syncAgain) { syncAgain = false; syncSoon(); }
+}
+
+$('syncBtn').onclick = () => {
+  if (['key', 'denied', 'missing'].includes(trouble)) askKey(true);
+  else syncNow();
+};
+
+addEventListener('online', () => syncSoon());
+addEventListener('offline', () => { trouble = 'offline'; if (store && !$('home').hidden) drawSync(); });
+document.addEventListener('visibilitychange', () => {
+  pauseClock(document.hidden);
+  if (!store) return;
+  if (!document.hidden && running) keepAwake(true);
+  if (document.hidden ? store.pending().length : true) syncSoon();
+});
+
+/* ---------- 鍵 ---------- */
+
+function askKey(canGoBack) {
+  $('setupBack').hidden = !canGoBack;
+  $('setupError').textContent = '';
+  $('key').value = '';
+  show('setup');
+}
+
+$('setupBack').onclick = () => show('home');
+
+$('setupForm').onsubmit = async e => {
+  e.preventDefault();
+  const key = $('key').value.trim();
+  const error = $('setupError');
+  if (!key) { error.textContent = '鍵をはりつけてください'; return; }
+  error.textContent = '';
+  $('connect').textContent = 'つないでいます';
+  $('connect').disabled = true;
+  const cfg = { owner: LOCAL ? 'local' : location.hostname.split('.')[0], repo: REPO, key };
+  let failed = '';
+  try {
+    await runSync(store, cfg, showLoading);
+  } catch (err) {
+    failed = err.kind ?? 'error';
+  }
+  $('connect').textContent = 'つなぐ';
+  $('connect').disabled = false;
+  if (failed) {
+    error.textContent = {
+      offline: 'つながりません。電波のある所で、もう一度ためしてください',
+      key: 'この鍵は使えません。はりつけた鍵を確かめてください',
+      missing: 'この鍵では、置き場所を開けません。鍵の設定を確かめてください',
+      denied: 'この鍵では、記録を書きこめません。鍵の設定を確かめてください',
+    }[failed] ?? 'うまくつながりませんでした。少し待って、もう一度ためしてください';
+    return;
+  }
+  trouble = '';
+  await store.set('cfg', cfg);
+  loadWords();
+  show('home');
+};
+
+/* ---------- はじまり ---------- */
+
+async function startDemo() {
+  store.set('words', cleanWords(JSON.parse(DEMO.textContent))).catch(() => {});
+  $('demoNote').textContent = store.persistent
+    ? 'デモ版（単語は仮のもの）'
+    : 'デモ版（閉じると記録は消えます）';
+  $('demoReset').onclick = async () => {
+    const device = store.get('device');
+    await store.clear().catch(() => {});
+    store.set('device', device);
+    store.set('words', cleanWords(JSON.parse(DEMO.textContent)));
+    loadWords();
+    while (history.state?.level) { history.back(); await new Promise(r => setTimeout(r, 60)); }
+    show('home');
+  };
+}
+
+async function main() {
+  try { history.replaceState(null, ''); } catch { /* なくても動く */ }
+  store = await openStore({ name: DEMO ? 'tango-card-demo' : 'tango-card' });
+  if (!store.get('device')) await store.set('device', `d${newId()}`).catch(() => {});
+  if (DEMO) await startDemo();
+
+  loadWords();
+  if (DEMO || store.get('cfg')) show('home');
+  else askKey(false);
+
+  if (DEMO) return;
+  if (!store.persistent) toast('この端末に記録を残せません。ふつうのモードで開いてください');
+  navigator.storage?.persist?.().catch(() => {});
+  navigator.serviceWorker?.register('sw.js').catch(() => {});
+  syncSoon();
+}
+
+main();

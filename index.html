@@ -22,7 +22,13 @@
   <section class="view" id="setup" hidden>
     <form class="mid" id="setupForm">
       <h1>同期の鍵</h1>
-      <p class="cap">GitHub で作った鍵をはりつけてください。<br>この端末では1回だけです。</p>
+      <p class="cap">この端末で1回だけ、鍵を作ってはりつけます。</p>
+      <a class="btn" id="makeKey" target="_blank" rel="noopener" href="https://github.com/settings/personal-access-tokens/new?name=tango-card&amp;description=Flash+cards&amp;expires_in=120&amp;contents=write">鍵を作る（GitHub が開きます）</a>
+      <ol class="steps">
+        <li><b>Repository access</b> で <b>Only select repositories</b> を選び、<b>tango-data</b> だけに印をつける</li>
+        <li>いちばん下の <b>Generate token</b> を押す</li>
+        <li>出てきた鍵をコピーして、下にはりつける</li>
+      </ol>
       <label class="sr" for="key">鍵</label>
       <input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="github_pat_…">
       <p class="error" id="setupError" role="alert"></p>

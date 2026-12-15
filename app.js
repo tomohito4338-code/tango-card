@@ -1,4 +1,4 @@
-import { CHUNK, GOAL, STUDY_MS, cleanWords, clock, having, pickStudy, progress, sectionsOf, shuffle, tally } from './logic.js';
+import { CHUNK, GOAL, restUntil, STUDY_MS, cleanWords, clock, having, pickStudy, progress, sectionsOf, shuffle, tally } from './logic.js';
 import { openStore } from './store.js';
 import { runSync } from './sync.js';
 
@@ -192,10 +192,27 @@ async function keepAwake(on) {
 
 // その枠で、次にすること
 const DRILL = `${CHUNK}語ずつ覚える`;
-function nextOf(n) {
+function nextOf(s) {
+  const n = progress(s.words, state);
   if (n.new) return n.new === n.total ? '1周を始める' : '1周の続き';
-  return n.miss ? DRILL : '';
+  return n.miss && !restUntil(s.words, state) ? DRILL : '';
 }
+
+// 覚えたばかりの単語しか残っていないときの案内
+function restNote(words) {
+  const until = restUntil(words, state);
+  if (!until) return '';
+  const at = new Date(until);
+  const wait = Math.max(1, Math.ceil((until - Date.now()) / 60000));
+  return `残っているのは、覚えたばかりの単語だけです。${at.getHours()}:${String(at.getMinutes()).padStart(2, '0')}から（あと${wait}分）続けられます`;
+}
+
+// 時間がたつと続けられるようになるので、はじめと枠の画面は、ときどき描き直す
+setInterval(() => {
+  if (!store || document.hidden) return;
+  if (view === 'home') drawHome();
+  if (view === 'section') drawSection();
+}, 30000);
 
 function drawHome() {
   const box = $('sections');
@@ -220,7 +237,7 @@ function drawHome() {
   }
 
   // 前の続き。終わっていたら、次のでる度へ進む
-  const todo = s => nextOf(progress(s.words, state));
+  const todo = s => nextOf(s);
   const parts = sections.filter(s => !s.whole);
   const before = sections.find(s => s.key === store.get('last'));
   const go = before && todo(before) ? before : parts.find(todo);
@@ -276,7 +293,9 @@ function drawSection() {
   $('goFirst').hidden = !n.new;
   $('goFirst').textContent = seen ? '1周の続き' : '1周を始める';
   $('goFirst').className = 'btn main';
-  $('goStudy').hidden = !n.miss;
+  const rest = restNote(sec.words);
+  if (rest) $('secNote').textContent = rest;
+  $('goStudy').hidden = !n.miss || Boolean(rest);
   $('goStudy').textContent = DRILL;
   $('goStudy').className = n.new ? 'btn' : 'btn main';
 }
@@ -310,7 +329,7 @@ let drill = null; // { items, n: 何番目のかたまりか, firstOk: 最初の
 
 function startChunk(fresh) {
   const items = pickStudy(sec.words, state).slice(0, CHUNK);
-  if (!items.length) return show('section');
+  if (!items.length) return leave(); // 枠の画面に、いつから続けられるかが出る
   drill = { items, n: fresh ? 1 : drill.n + 1, firstOk: new Set(), cleared: new Set(), pile: [], tries: 0 };
   keepAwake(true);
   ready('quiz');
@@ -634,7 +653,7 @@ function drawEnd() {
     $('endCap').textContent = `${drill.n}つ目のかたまりを、全部言えました。1回に数えた単語`;
     $('endOk').textContent = firstOk.size;
     $('endOf').textContent = ` / ${items.length}`;
-    $('endNote').textContent = `できなかった単語は、あと ${missLeft}`;
+    $('endNote').textContent = restNote(sec.words) || `できなかった単語は、あと ${missLeft}`;
     part('endDone', '', items.filter(w => cleared.has(w.id)));
     part('endGood', '最初のテストで言えた単語（1回に数えた）', items.filter(w => firstOk.has(w.id) && !cleared.has(w.id)), count);
     part('endMiss', '最初のテストで言えなかった単語（数えない）', items.filter(w => !firstOk.has(w.id)), count);
@@ -648,7 +667,7 @@ function drawEnd() {
     part('endGood', '', []);
     part('endMiss', 'できなかった単語', having(sec.words, state, 'miss'), count);
   }
-  $('more').hidden = !missLeft;
+  $('more').hidden = !missLeft || Boolean(restUntil(sec.words, state));
   $('more').textContent = chunk ? `次の${CHUNK}語` : DRILL;
   $('end').querySelector('.scroll').scrollTop = 0;
   syncSoon();

@@ -18,6 +18,9 @@
 export const GOAL = 5;
 export const SET = 20;
 export const CHUNK = 7; // 1つのかたまりの語数
+// 最初のテストをした単語は、これだけ時間をあけてから次のかたまりに入れる。
+// 覚えたばかりの記憶で言えて、すぐに数えてしまわないようにするため
+export const REST_MS = 30 * 60000;
 export const STUDY_MS = 120000;
 export const TEST_MS = 60000;
 
@@ -36,7 +39,8 @@ function undoneIds(events) {
 //   count: テストで言えた回数   seen: 最後に答えた時刻
 export function tally(words, events) {
   const state = new Map();
-  for (const w of words) state.set(w.id, { status: 'new', count: 0, seen: 0 });
+  // tested: 最後にテスト（数えるテスト）で答えた時刻
+  for (const w of words) state.set(w.id, { status: 'new', count: 0, seen: 0, tested: 0 });
   const undone = undoneIds(events);
   for (const e of sortEvents(events)) {
     if (e.k === 'undo' || undone.has(e.i)) continue;
@@ -48,12 +52,14 @@ export function tally(words, events) {
     } else if (e.k === 'miss') {
       if (s.status !== 'miss') { s.status = 'miss'; s.count = 0; }
     } else if (e.k === 'ok') {
+      s.tested = e.t;
       if (s.status === 'new') s.status = 'miss';
       if (s.status === 'miss') {
         s.count += 1;
         if (s.count >= GOAL) s.status = 'done';
       }
     } else if (e.k === 'ng') {
+      s.tested = e.t;
       if (s.status === 'new' || s.status === 'know') { s.status = 'miss'; s.count = 0; }
     } else if (e.k === 'restore') {
       s.status = 'miss';
@@ -107,8 +113,10 @@ export function shuffle(list, random = Math.random) {
 }
 
 // 覚える語。長くテストしていない語から選ぶ
-export function pickStudy(words, state) {
+// 30分たっていない単語は入れない。足りないときは、ある分だけにする
+export function pickStudy(words, state, now = Date.now()) {
   return having(words, state, 'miss')
+    .filter(w => now - state.get(w.id).tested >= REST_MS)
     .map((w, n) => ({ w, n, seen: state.get(w.id).seen }))
     .sort((a, b) => a.seen - b.seen || a.n - b.n)
     .slice(0, SET)
@@ -119,6 +127,13 @@ export function pickStudy(words, state) {
 export function testOrder(items, random = Math.random) {
   const half = Math.ceil(items.length / 2);
   return [...shuffle(items.slice(0, half), random), ...shuffle(items.slice(half), random)];
+}
+
+// できなかった単語が全部休んでいるとき、次に出せるようになる時刻。休んでいなければ 0
+export function restUntil(words, state, now = Date.now()) {
+  const miss = having(words, state, 'miss');
+  if (!miss.length || pickStudy(words, state, now).length) return 0;
+  return Math.min(...miss.map(w => state.get(w.id).tested)) + REST_MS;
 }
 
 export function clock(ms) {

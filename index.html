@@ -61,20 +61,9 @@
       <button class="btn" id="goStudy" type="button"></button>
     </div>
   </section>
-  <section class="view" id="study" hidden>
-    <div class="bar">
-      <button class="icon up" type="button" aria-label="やめる"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-      <p>覚える</p>
-      <button class="quiet" id="cover" type="button" aria-pressed="false">意味をかくす</button>
-    </div>
-    <div class="timer"><p class="time"></p><div class="track"><i></i></div></div>
-    <div class="scroll"><ul class="list" id="studyRows"></ul></div>
-    <div class="foot"><button class="btn" id="toTest" type="button">テストへ</button></div>
-  </section>
-
   <section class="view" id="ready" hidden>
     <button class="mid" id="readyGo" type="button">
-      <span class="cap">テスト 1分</span>
+      <span class="cap" id="readyCap"></span>
       <span class="big" id="readyNum">3</span>
     </button>
   </section>
@@ -85,7 +74,7 @@
       <p id="count"></p>
       <button class="quiet" id="undo" type="button">1つ戻す</button>
     </div>
-    <div class="timer" id="testTimer"><p class="time"></p><div class="track"><i></i></div></div>
+    <div class="timer" id="testTimer"><p class="time" id="phase"></p><div class="track"><i></i></div></div>
     <div class="stage" id="stage">
       <div class="face" id="face">
         <span class="stamp no" aria-hidden="true">言えない</span>
@@ -117,9 +106,8 @@
         <p class="cap" id="endNote"></p>
       </div>
       <div class="part" id="endDone" hidden><h2 class="good">5回できて、外れた単語</h2><ul class="list"></ul></div>
-      <div class="part" id="endMiss" hidden><h2 class="bad"></h2><ul class="list"></ul></div>
       <div class="part" id="endGood" hidden><h2>言えた単語</h2><ul class="list"></ul></div>
-      <div class="part" id="endRest" hidden><h2>時間内に出なかった単語</h2><ul class="list"></ul></div>
+      <div class="part" id="endMiss" hidden><h2 class="bad"></h2><ul class="list"></ul></div>
     </div>
     <div class="foot">
       <button class="btn main" id="more" type="button"></button>

@@ -151,6 +151,9 @@ input {
 .late .time { color: var(--bad); }
 .late .track i { background: var(--bad); }
 #readyGo { width: 100%; border: 0; background: none; }
+#readyCap { white-space: pre-line; font-size: 17px; line-height: 1.6; }
+.timer.label .track { display: none; }
+.timer.label .time { font-size: 15px; font-weight: 500; color: var(--sub); }
 
 /* 覚える */
 #studyRows .say { display: inline-flex; align-items: center; gap: 8px; min-height: 0; padding: 0; border: 0; text-align: left; font-size: 20px; }

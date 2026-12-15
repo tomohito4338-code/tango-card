@@ -1,4 +1,4 @@
-import { GOAL, STUDY_MS, TEST_MS, cleanWords, clock, having, pickStudy, progress, sectionsOf, tally, testOrder } from './logic.js';
+import { CHUNK, GOAL, STUDY_MS, cleanWords, clock, having, pickStudy, progress, sectionsOf, shuffle, tally } from './logic.js';
 import { openStore } from './store.js';
 import { runSync } from './sync.js';
 
@@ -14,7 +14,6 @@ let sections = []; // 学習する枠（まとめて、でる度A、でる度B�
 let sec = null; // 今いる枠
 let state = new Map();
 let round = null; // { mode: 'first' | 'test', items, answers: [{ w, k, i }], cleared, late, before }
-let studying = []; // 覚えている語
 let open = false; // 意味が出ているか
 let busy = false; // カードが動いている間
 let tab = 'miss';
@@ -103,15 +102,15 @@ function putPic(box, w, key, alt, zoom) {
 /* ---------- 画面の切りかえ ---------- */
 
 // はじめ（0）→ 枠（1）→ 学習や一覧（2）の3段。スマホの「戻る」で1段ずつ戻る
-const LEVEL = { home: 0, section: 1, study: 2, ready: 2, card: 2, end: 2, list: 2 };
+const LEVEL = { home: 0, section: 1, ready: 2, card: 2, end: 2, list: 2 };
 let view = '';
 
 function show(id) {
   view = id;
   for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== id;
   hideToast();
-  if (!['study', 'ready', 'card'].includes(id)) { stopClock(); keepAwake(false); }
-  ({ home: drawHome, section: drawSection, study: drawStudy, card: drawCard, end: drawEnd, list: drawList })[id]?.();
+  if (!['ready', 'card'].includes(id)) { stopClock(); keepAwake(false); }
+  ({ home: drawHome, section: drawSection, card: drawCard, end: drawEnd, list: drawList })[id]?.();
 }
 
 function enter(id) {
@@ -192,9 +191,10 @@ async function keepAwake(on) {
 /* ---------- はじめ（学習する枠を選ぶ） ---------- */
 
 // その枠で、次にすること
+const DRILL = `${CHUNK}語ずつ覚える`;
 function nextOf(n) {
   if (n.new) return n.new === n.total ? '1周を始める' : '1周の続き';
-  return n.miss ? '覚える 2分 → テスト 1分' : '';
+  return n.miss ? DRILL : '';
 }
 
 function drawHome() {
@@ -277,17 +277,17 @@ function drawSection() {
   $('goFirst').textContent = seen ? '1周の続き' : '1周を始める';
   $('goFirst').className = 'btn main';
   $('goStudy').hidden = !n.miss;
-  $('goStudy').textContent = '覚える 2分 → テスト 1分';
+  $('goStudy').textContent = DRILL;
   $('goStudy').className = n.new ? 'btn' : 'btn main';
 }
 
 function start() {
   if (progress(sec.words, state).new) startFirst();
-  else startStudy();
+  else startChunk(true);
 }
 
 $('goFirst').onclick = () => startFirst();
-$('goStudy').onclick = () => startStudy();
+$('goStudy').onclick = () => startChunk(true);
 $('listBtn').onclick = () => { tab = having(sec.words, state, 'miss').length ? 'miss' : 'new'; enter('list'); };
 
 /* ---------- 1周 ---------- */
@@ -300,95 +300,98 @@ function startFirst() {
   keepAwake(true);
   enter('card');
 }
-/* ---------- 覚える ---------- */
+/* ---------- 7語ずつ覚える ----------
+   1つのかたまり（7語）を、次の順に進める。
+     最初のテスト  言えた単語だけを「1回できた」と数える。全部言えたら、次のかたまりへ
+     覚える        言えなかった単語のカード。覚えたら右、まだなら左へ払う（左は、あとでもう一度出る）。2分まで
+     テスト        7語を全部テストする。数えない。全部言えたら次のかたまりへ。言えない単語があれば、また覚える */
 
-function startStudy() {
-  studying = pickStudy(sec.words, state);
-  if (!studying.length) return show('section');
-  cover(false);
+let drill = null; // { items, n: 何番目のかたまりか, firstOk: 最初のテストで言えた単語, cleared, pile: 覚える単語, tries }
+
+function startChunk(fresh) {
+  const items = pickStudy(sec.words, state).slice(0, CHUNK);
+  if (!items.length) return show('section');
+  drill = { items, n: fresh ? 1 : drill.n + 1, firstOk: new Set(), cleared: new Set(), pile: [], tries: 0 };
   keepAwake(true);
-  enter('study');
-  startClock(STUDY_MS, startReady);
+  ready('quiz');
 }
 
-function drawStudy() {
-  $('studyRows').replaceChildren(...studying.map(w => {
-    const li = wordRow(w, dots(state.get(w.id).count));
-    const en = li.querySelector('.en');
-    const ja = li.querySelector('.ja');
-    if (canSpeak) {
-      const say = document.createElement('button');
-      say.type = 'button';
-      say.className = 'say';
-      say.append(...en.childNodes, $('speak').querySelector('svg').cloneNode(true));
-      say.setAttribute('aria-label', `${w.en} の発音を聞く`);
-      say.onclick = () => speak(w.en);
-      en.append(say);
-    }
-    ja.onclick = () => ja.classList.toggle('peek');
-    return li;
-  }));
-  $('studyRows').parentElement.scrollTop = 0;
-}
-
-function cover(on) {
-  $('study').classList.toggle('covered', on);
-  $('cover').setAttribute('aria-pressed', String(on));
-  $('cover').textContent = on ? '意味を出す' : '意味をかくす';
-  for (const ja of document.querySelectorAll('#studyRows .peek')) ja.classList.remove('peek');
-}
-
-$('cover').onclick = () => cover(!$('study').classList.contains('covered'));
-$('toTest').onclick = () => startReady();
-
-/* ---------- テスト ---------- */
+const READY = {
+  quiz: () => `${drill.n}つ目のかたまり（${drill.items.length}語）\n最初のテスト`,
+  learn: () => `覚える（${drill.pile.length}語、2分まで）`,
+  practice: () => `テスト（${drill.items.length}語、数えない）`,
+};
 
 let readyTimer;
 
-function startReady() {
+// 次に何をするかを、3秒だけ大きく見せる。押すとすぐ始まる
+function ready(kind) {
   stopClock();
+  clearInterval(readyTimer);
+  $('readyCap').textContent = READY[kind]();
+  $('readyGo').onclick = () => begin(kind);
   enter('ready');
   let n = 3;
   $('readyNum').textContent = n;
   $('readyGo').focus({ preventScroll: true });
-  clearInterval(readyTimer);
   readyTimer = setInterval(() => {
     if ($('ready').hidden) return clearInterval(readyTimer);
     if (document.hidden) return undefined;
     n -= 1;
     if (n > 0) $('readyNum').textContent = n;
-    else startTest();
+    else begin(kind);
     return undefined;
   }, 800);
 }
 
-$('readyGo').onclick = () => startTest();
-
-function startTest() {
+function begin(kind) {
   clearInterval(readyTimer);
-  round = { mode: 'test', items: testOrder(studying), answers: [], cleared: new Set(), late: false, before: 0 };
+  if (kind === 'practice') drill.tries += 1;
+  const items = shuffle(kind === 'learn' ? drill.pile : drill.items);
+  round = { mode: kind, items, answers: [], cleared: drill.cleared, late: false, before: 0 };
   open = false;
   enter('card');
-  // 時間になっても、出ているカードには答えられる。答えたら終わる
-  startClock(TEST_MS, () => { round.late = true; });
+  if (kind === 'learn') startClock(STUDY_MS, () => { round.late = true; if (!open && !busy) ready('practice'); });
+}
+
+// テストが終わったとき
+function afterTest() {
+  const missed = round.items.filter(w => round.answers.find(a => a.w === w.id)?.k === 'ng');
+  if (!missed.length) return enter('end');
+  drill.pile = missed;
+  ready('learn');
 }
 
 /* ---------- カード ---------- */
 
+// 今のカード。覚えるときは、残っている単語の先頭
+function current() {
+  return round.mode === 'learn' ? round.items[0] : round.items[round.answers.length];
+}
+
 function drawCard() {
   const at = round.answers.length;
-  const word = round.items[at];
-  const test = round.mode === 'test';
-  $('count').textContent = `${round.before + at + 1} / ${round.before + round.items.length}`;
-  $('testTimer').hidden = !test;
-  $('dots').hidden = !test;
-  $('undo').style.visibility = at ? 'visible' : 'hidden';
+  const word = current();
+  const mode = round.mode;
+  const learn = mode === 'learn';
+  $('count').textContent = learn ? `あと ${round.items.length}語`
+    : mode === 'first' ? `${round.before + at + 1} / ${round.before + round.items.length}` : `${at + 1} / ${round.items.length}`;
+  $('testTimer').hidden = mode === 'first';
+  $('testTimer').classList.toggle('label', !learn);
+  if (mode === 'quiz') $('phase').textContent = '最初のテスト（言えたら1回に数える）';
+  if (mode === 'practice') $('phase').textContent = `テスト ${drill.tries}回目（数えない）`;
+  $('dots').hidden = mode === 'first';
+  $('no').lastChild.textContent = learn ? 'まだ' : '言えない';
+  $('yes').firstChild.textContent = learn ? '覚えた' : '言えた';
+  document.querySelector('.stamp.no').textContent = learn ? 'まだ' : '言えない';
+  document.querySelector('.stamp.yes').textContent = learn ? '覚えた' : '言えた';
+  $('undo').style.visibility = at && !learn ? 'visible' : 'hidden';
   $('no-of').textContent = word.no;
   delete $('word').dataset.id;
   putHead($('word'), word, 0.75);
   $('word').classList.toggle('long', word.en.length > 13);
   drawDots(state.get(word.id)?.count ?? 0);
-  const next = round.items[at + 1];
+  const next = round.items[learn ? 1 : at + 1];
   if (next?.pic) picUrl(next.id); // 次の意味と見出しを先に読んでおく
   if (next?.head) picUrl(`${next.id}#h`);
   setOpen(open);
@@ -400,7 +403,7 @@ function setOpen(on) {
   const mean = $('mean');
   delete mean.dataset.id;
   mean.replaceChildren();
-  if (on) putMeaning(mean, round.items[round.answers.length], 0.5);
+  if (on) putMeaning(mean, current(), 0.5);
   $('reveal').hidden = on;
   $('judge').hidden = !on;
 }
@@ -424,34 +427,50 @@ function drawDots(n) {
 async function answer(ok) {
   if (busy || !open) return;
   busy = true;
-  const test = round.mode === 'test';
-  const word = round.items[round.answers.length];
-  const k = test ? (ok ? 'ok' : 'ng') : (ok ? 'know' : 'miss');
-  const i = record(k, { w: word.id });
-  round.answers.push({ w: word.id, k, i });
-  if (test) drawDots(state.get(word.id)?.count ?? 0);
-  const cleared = k === 'ok' && state.get(word.id)?.status === 'done';
-  if (cleared) round.cleared.add(word.id);
-  await flyOut(ok, k === 'ok' ? 130 : 0);
+  const { mode } = round;
+  const word = current();
+  let cleared = false;
+  if (mode === 'learn') {
+    // 覚えた単語は抜け、まだの単語は後ろに回る
+    round.items.shift();
+    if (!ok) round.items.push(word);
+  } else {
+    // 記録に残すのは、1周と最初のテストだけ。くり返しのテストは数えない
+    const k = mode === 'first' ? (ok ? 'know' : 'miss') : ok ? 'ok' : 'ng';
+    const i = mode === 'practice' ? '' : record(k, { w: word.id });
+    round.answers.push({ w: word.id, k, i });
+    if (mode === 'quiz') {
+      if (ok) drill.firstOk.add(word.id);
+      drawDots(state.get(word.id)?.count ?? 0);
+      cleared = ok && state.get(word.id)?.status === 'done';
+      if (cleared) round.cleared.add(word.id);
+    }
+  }
+  await flyOut(ok, mode === 'quiz' && ok ? 130 : 0);
   open = false;
   busy = false;
   if ($('card').hidden) return; // 動いている間に「やめる」を押したとき
   syncSoon(15000); // 終わったときは、drawEnd がすぐに送る
-  if (round.late || round.answers.length >= round.items.length) enter('end');
-  else drawCard();
+  if (mode === 'first') {
+    if (round.answers.length >= round.items.length) enter('end'); else drawCard();
+  } else if (mode === 'learn') {
+    if (!round.items.length || round.late) ready('practice'); else drawCard();
+  } else if (round.answers.length >= round.items.length) {
+    afterTest();
+  } else {
+    drawCard();
+  }
   if (cleared) toast(`${word.en} は5回できました`);
 }
 
 function undo() {
-  if (busy || !round?.answers.length) return;
+  if (busy || !round?.answers.length || round.mode === 'learn') return;
   const last = round.answers.pop();
-  record('undo', { o: last.i });
+  if (last.i) record('undo', { o: last.i });
   round.cleared.delete(last.w);
+  if (round.mode === 'quiz') drill.firstOk.delete(last.w);
   open = true;
-  const ended = !$('end').hidden;
   enter('card');
-  // 終わったあとに戻したときは、その1枚だけを答え直す
-  if (ended && round.mode === 'test') { round.late = true; drawClock(0, TEST_MS); }
 }
 
 // 「タップで意味」を2度押ししたとき、同じ場所に出る「言えた」「言えない」まで押さないようにする
@@ -548,7 +567,7 @@ function speak(en) {
   speechSynthesis.speak(say);
 }
 
-$('speak').onclick = () => speak(round.items[round.answers.length].en);
+$('speak').onclick = () => speak(current().en);
 
 /* ---------- おわり ---------- */
 
@@ -598,37 +617,45 @@ function wordRow(w, right) {
 }
 
 function drawEnd() {
-  const test = round.mode === 'test';
-  const kindOf = new Map(round.answers.map(a => [a.w, a.k]));
-  const pick = f => round.items.filter(w => f(kindOf.get(w.id), w));
+  const chunk = round.mode !== 'first';
   const n = progress(sec.words, state);
   const missLeft = n.miss;
-
-  // 1周は何日かに分けて進めるので、終わったときは枠の全体を出す
-  $('endCap').textContent = test ? 'テストで言えた単語' : `${sec.name}の1周が終わりました。言えた単語`;
-  $('endOk').textContent = test ? pick(k => k === 'ok').length : n.know;
-  $('endOf').textContent = ` / ${test ? round.answers.length : n.total}`;
-  $('endNote').textContent = test ? `できなかった単語は、あと ${missLeft}` : missLeft ? '' : 'できなかった単語はありません';
-
-  const part = (id, list, right) => {
+  const part = (id, title, list, right) => {
     $(id).hidden = !list.length;
+    if (title) $(id).querySelector('h2').textContent = title;
     $(id).querySelector('ul').replaceChildren(...list.map(w => wordRow(w, right && right(w))));
   };
   const count = w => dots(state.get(w.id).count);
-  $('endMiss').querySelector('h2').textContent = test ? '言えなかった単語' : 'できなかった単語';
-  part('endDone', pick((k, w) => round.cleared.has(w.id)));
-  part('endMiss', test ? pick(k => k === 'ng') : having(sec.words, state, 'miss'), count);
-  part('endGood', test ? pick((k, w) => k === 'ok' && !round.cleared.has(w.id)) : [], count);
-  part('endRest', test ? pick(k => !k) : [], count);
+  $('endUndo').style.visibility = chunk ? 'hidden' : 'visible';
 
+  if (chunk) {
+    // かたまりが終わったとき。数えたのは、最初のテストで言えた単語だけ
+    const { items, firstOk, cleared } = drill;
+    $('endCap').textContent = `${drill.n}つ目のかたまりを、全部言えました。1回に数えた単語`;
+    $('endOk').textContent = firstOk.size;
+    $('endOf').textContent = ` / ${items.length}`;
+    $('endNote').textContent = `できなかった単語は、あと ${missLeft}`;
+    part('endDone', '', items.filter(w => cleared.has(w.id)));
+    part('endGood', '最初のテストで言えた単語（1回に数えた）', items.filter(w => firstOk.has(w.id) && !cleared.has(w.id)), count);
+    part('endMiss', '最初のテストで言えなかった単語（数えない）', items.filter(w => !firstOk.has(w.id)), count);
+  } else {
+    // 1周は何日かに分けて進めるので、終わったときは枠の全体を出す
+    $('endCap').textContent = `${sec.name}の1周が終わりました。言えた単語`;
+    $('endOk').textContent = n.know;
+    $('endOf').textContent = ` / ${n.total}`;
+    $('endNote').textContent = missLeft ? '' : 'できなかった単語はありません';
+    part('endDone', '', []);
+    part('endGood', '', []);
+    part('endMiss', 'できなかった単語', having(sec.words, state, 'miss'), count);
+  }
   $('more').hidden = !missLeft;
-  $('more').textContent = test ? 'もう1回（2分＋1分）' : '覚える 2分 → テスト 1分';
+  $('more').textContent = chunk ? `次の${CHUNK}語` : DRILL;
   $('end').querySelector('.scroll').scrollTop = 0;
   syncSoon();
 }
 
 $('finish').onclick = leave;
-$('more').onclick = () => startStudy();
+$('more').onclick = () => startChunk(round.mode === 'first');
 
 /* ---------- 一覧 ---------- */
 

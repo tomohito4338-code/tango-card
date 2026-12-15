@@ -130,6 +130,8 @@ input {
 .open .back { visibility: visible; }
 .open .stage { cursor: grab; }
 .mean { width: 100%; font-size: 21px; line-height: 1.5; white-space: pre-line; }
+.word img { display: block; max-width: 100%; height: auto; margin: 0 auto; pointer-events: none; mix-blend-mode: multiply; }
+.en .head img { display: block; max-width: 100%; height: auto; pointer-events: none; mix-blend-mode: multiply; }
 .mean img, .ja img { display: block; max-width: 100%; height: auto; pointer-events: none; mix-blend-mode: multiply; }
 .mean img { margin: 0 auto; }
 .no { font-size: 14px; color: var(--sub); font-variant-numeric: tabular-nums; }
@@ -166,7 +168,7 @@ input {
 .covered .ja.peek img { visibility: visible; }
 
 @media (prefers-color-scheme: dark) {
-  .mean img, .ja img { filter: invert(1) hue-rotate(180deg) brightness(1.15); mix-blend-mode: screen; }
+  .mean img, .ja img, .word img, .en .head img { filter: invert(1) hue-rotate(180deg) brightness(1.15); mix-blend-mode: screen; }
 }
 
 /* おわりと一覧 */

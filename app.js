@@ -70,16 +70,25 @@ async function picUrl(id) {
 // 意味を box に入れる。zoom は、短い意味を大きく見せるときの上限
 function putMeaning(box, w, zoom = 0) {
   box.textContent = w.ja;
-  if (!w.pic) return;
-  box.dataset.id = w.id;
-  picUrl(w.id).then(url => {
-    if (box.dataset.id !== w.id) return;
+  if (w.pic) putPic(box, w, w.id, `${w.no} ${w.en} の意味（単語帳の紙面）`, zoom);
+}
+
+// 見出しを box に入れる。紙面の見出しがある語（熟語など）は、「〜」や斜体もそのまま見せる
+function putHead(box, w, zoom = 0.45) {
+  box.textContent = w.en;
+  if (w.head) putPic(box, w, `${w.id}#h`, w.en, zoom);
+}
+
+function putPic(box, w, key, alt, zoom) {
+  box.dataset.id = key;
+  picUrl(key).then(url => {
+    if (box.dataset.id !== key) return;
     if (!url) {
-      box.textContent = '意味をまだ受け取っていません。電波のある所で、はじめの画面を開いておいてください';
+      if (key === w.id) box.textContent = '意味をまだ受け取っていません。電波のある所で、はじめの画面を開いておいてください';
       return;
     }
     const img = new Image();
-    img.alt = `${w.no} ${w.en} の意味（単語帳の紙面）`;
+    img.alt = alt;
     img.draggable = false;
     img.onload = () => {
       const wide = box.clientWidth || 320;
@@ -375,11 +384,13 @@ function drawCard() {
   $('dots').hidden = !test;
   $('undo').style.visibility = at ? 'visible' : 'hidden';
   $('no-of').textContent = word.no;
-  $('word').textContent = word.en;
+  delete $('word').dataset.id;
+  putHead($('word'), word, 0.75);
   $('word').classList.toggle('long', word.en.length > 13);
   drawDots(state.get(word.id)?.count ?? 0);
   const next = round.items[at + 1];
-  if (next?.pic) picUrl(next.id); // 次の意味を先に読んでおく
+  if (next?.pic) picUrl(next.id); // 次の意味と見出しを先に読んでおく
+  if (next?.head) picUrl(`${next.id}#h`);
   setOpen(open);
 }
 
@@ -547,13 +558,15 @@ const eye = new IntersectionObserver(list => {
   for (const e of list) {
     if (!e.isIntersecting) continue;
     eye.unobserve(e.target);
-    putMeaning(e.target, waiting.get(e.target));
+    const [w, put] = waiting.get(e.target);
+    put(e.target, w);
   }
 }, { rootMargin: '400px' });
 
-function watch(box, w) {
-  if (!w.pic) { box.textContent = w.ja; return; }
-  waiting.set(box, w);
+function watch(box, w, put) {
+  if (put === putMeaning ? !w.pic : !w.head) { put(box, w); return; }
+  box.textContent = put === putHead ? w.en : '';
+  waiting.set(box, [w, put]);
   eye.observe(box);
 }
 
@@ -563,7 +576,10 @@ function wordRow(w, right) {
   const en = document.createElement('p');
   en.className = 'en';
   en.lang = 'en';
-  en.textContent = w.en;
+  const head = document.createElement('span');
+  head.className = 'head';
+  en.append(head);
+  watch(head, w, putHead);
   if (w.no) {
     const no = document.createElement('span');
     no.className = 'no';
@@ -577,7 +593,7 @@ function wordRow(w, right) {
   if (right) li.append(right);
   // 紙面は横いっぱいに使うので、単語の下の段に置く
   if (w.pic) { li.className = 'pic'; li.append(ja); } else { box.append(ja); }
-  watch(ja, w);
+  watch(ja, w, putMeaning);
   return li;
 }
 

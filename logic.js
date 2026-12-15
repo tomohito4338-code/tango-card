@@ -78,7 +78,10 @@ export function sectionsOf({ words, books }) {
     const mine = words.filter(w => w.book === b.id);
     if (!mine.length) continue;
     const parts = b.parts.filter(p => mine.some(w => w.part === p.id));
-    list.push({ key: b.id, book: b.id, name: parts.length ? b.all : b.name, whole: parts.length > 0, words: mine });
+    // 「まとめて」は、本ごとに決めたいくつかの枠（でる度A・B・Cなど）を合わせたもの。決めていなければ全部
+    const inAll = b.all.parts ? mine.filter(w => b.all.parts.includes(w.part)) : mine;
+    if (!parts.length) list.push({ key: b.id, book: b.id, name: b.name, whole: false, words: mine });
+    else if (inAll.length) list.push({ key: b.id, book: b.id, name: b.all.name, whole: true, words: inAll });
     for (const p of parts) {
       list.push({ key: `${b.id}/${p.id}`, book: b.id, name: p.name, whole: false, words: mine.filter(w => w.part === p.id) });
     }
@@ -140,13 +143,15 @@ export function cleanWords(data) {
     if (seen.has(w.id)) continue;
     seen.add(w.id);
     // pic は、意味を紙面の画像で持っている語
-    words.push({ id: w.id, en: w.en, ja: String(w.ja ?? ''), book: String(w.book ?? ''), part: String(w.part ?? ''), no: String(w.no ?? ''), pic: Boolean(w.pic) });
+    words.push({ id: w.id, en: w.en, ja: String(w.ja ?? ''), book: String(w.book ?? ''), part: String(w.part ?? ''), no: String(w.no ?? ''), pic: Boolean(w.pic), head: Boolean(w.head) });
   }
   const named = list => (Array.isArray(list) ? list : []).filter(x => x && typeof x.id === 'string' && typeof x.name === 'string');
   const books = named(data.books).map(b => ({
     id: b.id,
     name: b.name,
-    all: typeof b.all === 'string' ? b.all : 'まとめて',
+    all: typeof b.all === 'string' ? { name: b.all, parts: null }
+      : b.all && typeof b.all.name === 'string' ? { name: b.all.name, parts: Array.isArray(b.all.parts) ? b.all.parts.map(String) : null }
+        : { name: 'まとめて', parts: null },
     parts: named(b.parts).map(p => ({ id: p.id, name: p.name })),
   }));
   return { words, books };

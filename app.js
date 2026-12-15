@@ -303,7 +303,7 @@ function startFirst() {
 /* ---------- 7語ずつ覚える ----------
    1つのかたまり（7語）を、次の順に進める。
      最初のテスト  言えた単語だけを「1回できた」と数える。全部言えたら、次のかたまりへ
-     覚える        言えなかった単語のカード。覚えたら右、まだなら左へ払う（左は、あとでもう一度出る）。2分まで
+     覚える        7語全部のカード（最初のテストで言えた単語も入れる）。覚えたら右、まだなら左へ払う（左は、あとでもう一度出る）。2分まで
      テスト        7語を全部テストする。数えない。全部言えたら次のかたまりへ。言えない単語があれば、また覚える */
 
 let drill = null; // { items, n: 何番目のかたまりか, firstOk: 最初のテストで言えた単語, cleared, pile: 覚える単語, tries }
@@ -354,11 +354,11 @@ function begin(kind) {
   if (kind === 'learn') startClock(STUDY_MS, () => { round.late = true; if (!open && !busy) ready('practice'); });
 }
 
-// テストが終わったとき
+// テストが終わったとき。全部言えたら次へ。言えない単語があれば、7語全部を覚え直す
 function afterTest() {
   const missed = round.items.filter(w => round.answers.find(a => a.w === w.id)?.k === 'ng');
   if (!missed.length) return enter('end');
-  drill.pile = missed;
+  drill.pile = drill.items;
   ready('learn');
 }
 

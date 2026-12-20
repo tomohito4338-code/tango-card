@@ -6,6 +6,7 @@ const $ = id => document.getElementById(id);
 const LOCAL = location.hostname === 'localhost';
 const DEMO = document.getElementById('demo-data'); // デモ版のページにだけある
 const REPO = 'tango-data';
+const APP_VERSION = 18; // sw.js の VERSION と同じ数にする（確かめの中で調べている）
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 let store;
@@ -45,7 +46,29 @@ function loadWords() {
   books = data.books;
   sections = sectionsOf(data);
   sec = sections.find(s => s.key === sec?.key) ?? null;
+  // 学習の途中で新しい語のファイルが届いたときは、今のかたまりの語も、届いた形に入れかえる
+  const byId = new Map(words.map(w => [w.id, w]));
+  const fresh = list => list.map(w => byId.get(w.id) ?? w);
+  if (round) round.items = fresh(round.items);
+  if (drill) { drill.items = fresh(drill.items); drill.pile = fresh(drill.pile); }
   recount();
+}
+
+// 同期で語や紙面が届いたら、すぐに使う。学習の途中なら、今のカードの発音も出し直す
+function syncChanged(kind) {
+  if (kind === 'words') {
+    loadWords();
+    if (view === 'shelf') drawShelf();
+    if (view === 'home') drawHome();
+    if (view === 'section') drawSection();
+  }
+  if (view === 'card' && round && current()) putPron($('pron'), current());
+}
+
+// 新しい版が届いたら、単語帳を選ぶ画面にいるときに読み直して、すぐに新しい版にする（学習の途中では読み直さない）
+let newer = false;
+function useNewer() {
+  if (newer && view === 'shelf' && !syncing) location.reload();
 }
 
 /* ---------- 意味（文字か、単語帳の紙面） ---------- */
@@ -144,6 +167,7 @@ function show(id) {
   hideToast();
   if (!['ready', 'card'].includes(id)) { stopClock(); keepAwake(false); }
   ({ shelf: drawShelf, home: drawHome, section: drawSection, card: drawCard, end: drawEnd, list: drawList })[id]?.();
+  if (id === 'shelf') useNewer();
 }
 
 function enter(id) {
@@ -908,7 +932,7 @@ async function syncNow() {
   if (syncing) { syncAgain = true; return syncing; }
   syncing = (async () => {
     try {
-      await runSync(store, store.get('cfg'), showLoading);
+      await runSync(store, store.get('cfg'), showLoading, syncChanged);
       trouble = '';
     } catch (e) {
       trouble = e.kind ?? 'error';
@@ -922,6 +946,7 @@ async function syncNow() {
   if (view === 'shelf') drawShelf();
   if (view === 'home') drawHome();
   if (syncAgain) { syncAgain = false; syncSoon(); }
+  useNewer();
 }
 
 $('syncBtn').onclick = () => {
@@ -1007,6 +1032,7 @@ async function main() {
 
   loadWords();
   shelfBook = store.get('book') ?? '';
+  $('ver').textContent = `版 ${APP_VERSION}`;
   if (DEMO || store.get('cfg')) show('shelf');
   else askKey(false);
 
@@ -1014,6 +1040,10 @@ async function main() {
   if (!store.persistent) toast('この端末に記録を残せません。ふつうのモードで開いてください');
   navigator.storage?.persist?.().catch(() => {});
   navigator.serviceWorker?.register('sw.js').catch(() => {});
+  if (navigator.serviceWorker) {
+    const had = Boolean(navigator.serviceWorker.controller); // はじめて入れたときは、読み直さなくてよい
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) { newer = true; useNewer(); } });
+  }
   syncSoon();
 }
 

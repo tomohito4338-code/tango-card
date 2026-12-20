@@ -71,7 +71,8 @@ function bare({ s, ...e }) {
 // 前の版は形をそろえてからしまっていたので、あとで足した項目（発音など）が落ちていた。その端末では受け取り直す
 const WORDS_FORM = 2;
 
-export async function runSync(store, cfg, progress = () => {}) {
+// changed('words') は語のファイルを、changed('pics') は紙面を1つしまったときに呼ぶ。届いたものを、待たずにすぐ使えるように
+export async function runSync(store, cfg, progress = () => {}, changed = () => {}) {
   const device = store.get('device');
 
   // 1. 置き場所に何があるかを見る
@@ -91,6 +92,7 @@ export async function runSync(store, cfg, progress = () => {}) {
       if (!cleanWords(got.data)) throw new SyncError('error');
       await store.set('words', got.data);
       await store.set('wordsForm', WORDS_FORM);
+      changed('words');
     } else {
       await store.merge(cleanEvents(got.data));
     }
@@ -142,5 +144,6 @@ export async function runSync(store, cfg, progress = () => {}) {
     await store.addPics(rows);
     known[f.path] = f.sha;
     await store.set('known', { ...known });
+    changed('pics');
   }
 }

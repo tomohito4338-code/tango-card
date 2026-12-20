@@ -79,6 +79,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   color: var(--sub); font-size: 15px;
 }
 .quiet.small { font-size: 13px; min-height: 36px; align-self: center; }
+.ver { margin: -12px 0 0; font-size: 11px; color: var(--sub); text-align: center; }
 .row .quiet { margin: 0 -8px; }
 
 input {

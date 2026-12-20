@@ -195,6 +195,7 @@ const DRILL = `${CHUNK}語ずつ覚える`;
 function nextOf(s) {
   const n = progress(s.words, state);
   if (n.new) return n.new === n.total ? '1周を始める' : '1周の続き';
+  if (savedDrill(s)) return `${DRILL}（続きから）`;
   return n.miss && !restUntil(s.words, state) ? DRILL : '';
 }
 
@@ -294,9 +295,10 @@ function drawSection() {
   $('goFirst').textContent = seen ? '1周の続き' : '1周を始める';
   $('goFirst').className = 'btn main';
   const rest = restNote(sec.words);
-  if (rest) $('secNote').textContent = rest;
-  $('goStudy').hidden = !n.miss || Boolean(rest);
-  $('goStudy').textContent = DRILL;
+  const saved = savedDrill(sec);
+  if (rest && !saved) $('secNote').textContent = rest;
+  $('goStudy').hidden = !saved && (!n.miss || Boolean(rest));
+  $('goStudy').textContent = saved ? `${DRILL}（続きから）` : DRILL;
   $('goStudy').className = n.new ? 'btn' : 'btn main';
 }
 
@@ -325,18 +327,49 @@ function startFirst() {
      覚える        7語全部のカード（最初のテストで言えた単語も入れる）。覚えたら右、まだなら左へ払う（左は、あとでもう一度出る）。2分まで
      テスト        7語を全部テストする。数えない。全部言えたら次のかたまりへ。言えない単語があれば、また覚える */
 
-let drill = null; // { items, n: 何番目のかたまりか, firstOk: 最初のテストで言えた単語, cleared, pile: 覚える単語, tries }
+// drill = { items, n: 何番目のかたまりか, asked: 最初のテストで答えた単語, firstOk: そのうち言えた単語,
+//           quizDone: 最初のテストが終わったか, cleared, pile: 覚える単語, tries }
+let drill = null;
+
+// 途中でやめたかたまりは、この端末に覚えておき、次はそこから始める。
+// 最初のテストで答えた単語は、もう一度数えない
+function saveDrill() {
+  store.set('drill', drill && {
+    key: sec.key, ids: drill.items.map(w => w.id), n: drill.n, asked: [...drill.asked],
+    firstOk: [...drill.firstOk], quizDone: drill.quizDone, tries: drill.tries,
+  });
+}
+
+function savedDrill(s) {
+  const d = store.get('drill');
+  return d && d.key === s.key && d.ids.some(id => s.words.some(w => w.id === id)) ? d : null;
+}
 
 function startChunk(fresh) {
-  const items = pickStudy(sec.words, state).slice(0, CHUNK);
-  if (!items.length) return leave(); // 枠の画面に、いつから続けられるかが出る
-  drill = { items, n: fresh ? 1 : drill.n + 1, firstOk: new Set(), cleared: new Set(), pile: [], tries: 0 };
+  const saved = savedDrill(sec);
   keepAwake(true);
+  if (saved) {
+    const items = saved.ids.map(id => sec.words.find(w => w.id === id)).filter(Boolean);
+    drill = { items, n: saved.n, asked: new Set(saved.asked), firstOk: new Set(saved.firstOk), quizDone: saved.quizDone, cleared: new Set(), pile: [], tries: saved.tries };
+    // 最初のテストを全部答えたところで閉じたときは、テストは終わったものとする
+    if (!drill.quizDone && drill.asked.size < drill.items.length) return ready('quiz');
+    drill.quizDone = true;
+    if (drill.items.every(w => drill.firstOk.has(w.id))) { store.set('drill', null); return startChunk(false); }
+    drill.pile = drill.items;
+    saveDrill();
+    return ready('learn');
+  }
+  const items = pickStudy(sec.words, state).slice(0, CHUNK);
+  if (!items.length) { keepAwake(false); return leave(); } // 枠の画面に、いつから続けられるかが出る
+  drill = { items, n: fresh || !drill ? 1 : drill.n + 1, asked: new Set(), firstOk: new Set(), quizDone: false, cleared: new Set(), pile: [], tries: 0 };
+  saveDrill();
   ready('quiz');
 }
 
 const READY = {
-  quiz: () => `${drill.n}つ目のかたまり（${drill.items.length}語）\n最初のテスト`,
+  quiz: () => drill.asked.size
+    ? `${drill.n}つ目のかたまり\n最初のテストの続き（あと${drill.items.length - drill.asked.size}語）`
+    : `${drill.n}つ目のかたまり（${drill.items.length}語）\n最初のテスト`,
   learn: () => `覚える（${drill.pile.length}語、2分まで）`,
   practice: () => `テスト（${drill.items.length}語、数えない）`,
 };
@@ -366,7 +399,8 @@ function ready(kind) {
 function begin(kind) {
   clearInterval(readyTimer);
   if (kind === 'practice') drill.tries += 1;
-  const items = shuffle(kind === 'learn' ? drill.pile : drill.items);
+  const pool = kind === 'learn' ? drill.pile : kind === 'quiz' ? drill.items.filter(w => !drill.asked.has(w.id)) : drill.items;
+  const items = shuffle(pool);
   round = { mode: kind, items, answers: [], cleared: drill.cleared, late: false, before: 0 };
   open = false;
   enter('card');
@@ -375,9 +409,17 @@ function begin(kind) {
 
 // テストが終わったとき。全部言えたら次へ。言えない単語があれば、7語全部を覚え直す
 function afterTest() {
-  const missed = round.items.filter(w => round.answers.find(a => a.w === w.id)?.k === 'ng');
-  if (!missed.length) return enter('end');
+  // 最初のテストは、途中でやめて続けたときも、かたまり全体で見る
+  const missed = round.mode === 'quiz'
+    ? drill.items.filter(w => !drill.firstOk.has(w.id))
+    : round.items.filter(w => round.answers.find(a => a.w === w.id)?.k === 'ng');
+  if (round.mode === 'quiz') drill.quizDone = true;
+  if (!missed.length) {
+    store.set('drill', null); // かたまりが終わったので、続きは残さない
+    return enter('end');
+  }
   drill.pile = drill.items;
+  saveDrill();
   ready('learn');
 }
 
@@ -459,7 +501,9 @@ async function answer(ok) {
     const i = mode === 'practice' ? '' : record(k, { w: word.id });
     round.answers.push({ w: word.id, k, i });
     if (mode === 'quiz') {
+      drill.asked.add(word.id);
       if (ok) drill.firstOk.add(word.id);
+      saveDrill();
       drawDots(state.get(word.id)?.count ?? 0);
       cleared = ok && state.get(word.id)?.status === 'done';
       if (cleared) round.cleared.add(word.id);
@@ -487,7 +531,7 @@ function undo() {
   const last = round.answers.pop();
   if (last.i) record('undo', { o: last.i });
   round.cleared.delete(last.w);
-  if (round.mode === 'quiz') drill.firstOk.delete(last.w);
+  if (round.mode === 'quiz') { drill.firstOk.delete(last.w); drill.asked.delete(last.w); saveDrill(); }
   open = true;
   enter('card');
 }

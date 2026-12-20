@@ -10,6 +10,7 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 let store;
 let words = [];
+let books = []; // 単語帳
 let sections = []; // 学習する枠（まとめて、でる度A、でる度B……）
 let sec = null; // 今いる枠
 let state = new Map();
@@ -39,8 +40,9 @@ function recount() {
 }
 
 function loadWords() {
-  const data = store.get('words') ?? { words: [], books: [] };
+  const data = cleanWords(store.get('words')) ?? { words: [], books: [] };
   words = data.words;
+  books = data.books;
   sections = sectionsOf(data);
   sec = sections.find(s => s.key === sec?.key) ?? null;
   recount();
@@ -251,7 +253,6 @@ setInterval(() => {
 /* ---------- いちばんはじめ（単語帳を選ぶ） ---------- */
 
 function drawShelf() {
-  const books = store.get('words')?.books ?? [];
   $('shelfBooks').replaceChildren(...books.map(b => {
     const mine = words.filter(w => w.book === b.id);
     const el = document.createElement(mine.length ? 'button' : 'div');
@@ -299,7 +300,7 @@ function openBook(id) {
 function drawHome() {
   const box = $('sections');
   const mine = sections.filter(s => s.book === shelfBook);
-  $('bookName').textContent = (store.get('words')?.books ?? []).find(b => b.id === shelfBook)?.name ?? '';
+  $('bookName').textContent = books.find(b => b.id === shelfBook)?.name ?? '';
   box.replaceChildren(...mine.map(sectionButton));
   if (!mine.length) {
     const p = document.createElement('p');
@@ -420,7 +421,7 @@ function startChunk(fresh) {
   keepAwake(true);
   if (saved) {
     const items = saved.ids.map(id => sec.words.find(w => w.id === id)).filter(Boolean);
-    drill = { items, n: saved.n, asked: new Set(saved.asked), firstOk: new Set(saved.firstOk), quizDone: saved.quizDone, cleared: new Set(), pile: [], tries: saved.tries };
+    drill = { items, n: saved.n, asked: new Set(saved.asked), firstOk: new Set(saved.firstOk), quizDone: saved.quizDone, cleared: new Set(), pile: [], tries: saved.tries, resumed: true };
     // 最初のテストを全部答えたところで閉じたときは、テストは終わったものとする
     if (!drill.quizDone && drill.asked.size < drill.items.length) return ready('quiz');
     drill.quizDone = true;
@@ -429,18 +430,22 @@ function startChunk(fresh) {
     saveDrill();
     return ready('learn');
   }
-  const items = pickStudy(sec.words, state).slice(0, CHUNK);
+  // 最初のテストの順番は、ここで1度だけまぜて決める。途中でやめて続けたときも、同じ順番で出る
+  const items = shuffle(pickStudy(sec.words, state).slice(0, CHUNK));
   if (!items.length) { keepAwake(false); return leave(); } // 枠の画面に、いつから続けられるかが出る
-  drill = { items, n: fresh || !drill ? 1 : drill.n + 1, asked: new Set(), firstOk: new Set(), quizDone: false, cleared: new Set(), pile: [], tries: 0 };
+  drill = { items, n: fresh || !drill ? 1 : drill.n + 1, asked: new Set(), firstOk: new Set(), quizDone: false, cleared: new Set(), pile: [], tries: 0, resumed: false };
   saveDrill();
   ready('quiz');
 }
 
+// 途中でやめたかたまりを続けるときは、「続き」とわかるように出す
 const READY = {
-  quiz: () => drill.asked.size
-    ? `${drill.n}つ目のかたまり\n最初のテストの続き（あと${drill.items.length - drill.asked.size}語）`
+  quiz: () => drill.asked.size || drill.resumed
+    ? `${drill.n}つ目のかたまりの続き\n最初のテスト（あと${drill.items.length - drill.asked.size}語）`
     : `${drill.n}つ目のかたまり（${drill.items.length}語）\n最初のテスト`,
-  learn: () => `覚える（${drill.pile.length}語、2分まで）`,
+  learn: () => drill.resumed
+    ? `${drill.n}つ目のかたまりの続き\n覚える（${drill.pile.length}語、2分まで）`
+    : `覚える（${drill.pile.length}語、2分まで）`,
   practice: () => `テスト（${drill.items.length}語、数えない）`,
 };
 
@@ -469,8 +474,9 @@ function ready(kind) {
 function begin(kind) {
   clearInterval(readyTimer);
   if (kind === 'practice') drill.tries += 1;
-  const pool = kind === 'learn' ? drill.pile : kind === 'quiz' ? drill.items.filter(w => !drill.asked.has(w.id)) : drill.items;
-  const items = shuffle(pool);
+  drill.resumed = false;
+  // 最初のテストは、かたまりを作ったときの順番のまま（続きのときも同じ単語から）。ほかは毎回まぜる
+  const items = kind === 'quiz' ? drill.items.filter(w => !drill.asked.has(w.id)) : shuffle(kind === 'learn' ? drill.pile : drill.items);
   round = { mode: kind, items, answers: [], cleared: drill.cleared, late: false, before: 0 };
   open = false;
   enter('card');

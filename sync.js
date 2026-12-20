@@ -67,6 +67,10 @@ function bare({ s, ...e }) {
 }
 
 // progress(受け取った数, 全部の数) は、意味の紙面を受け取っている間に呼ばれる
+// 語のファイルは、受け取ったままの形でしまう（形をそろえるのは、使うとき）。
+// 前の版は形をそろえてからしまっていたので、あとで足した項目（発音など）が落ちていた。その端末では受け取り直す
+const WORDS_FORM = 2;
+
 export async function runSync(store, cfg, progress = () => {}) {
   const device = store.get('device');
 
@@ -74,6 +78,7 @@ export async function runSync(store, cfg, progress = () => {}) {
   const tree = await call(cfg, `/git/trees/${BRANCH}?recursive=1`);
   if (!tree.data) throw new SyncError('missing');
   const known = { ...(store.get('known') ?? {}) };
+  if (store.get('wordsForm') !== WORDS_FORM) delete known['words.json'];
 
   // 2. 変わったものだけを受け取る
   for (const f of tree.data.tree) {
@@ -83,9 +88,9 @@ export async function runSync(store, cfg, progress = () => {}) {
     const got = await call(cfg, `/contents/${f.path}?ref=${BRANCH}`, { raw: true });
     if (!got.data) continue;
     if (isWords) {
-      const clean = cleanWords(got.data);
-      if (!clean) throw new SyncError('error');
-      await store.set('words', clean);
+      if (!cleanWords(got.data)) throw new SyncError('error');
+      await store.set('words', got.data);
+      await store.set('wordsForm', WORDS_FORM);
     } else {
       await store.merge(cleanEvents(got.data));
     }

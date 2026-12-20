@@ -37,11 +37,22 @@
     </form>
   </section>
 
+  <section class="view" id="shelf" hidden>
+    <div class="scroll" id="shelfBooks"></div>
+    <div class="foot">
+      <button class="quiet small" id="syncBtn" type="button"></button>
+    </div>
+  </section>
+
   <section class="view" id="home" hidden>
+    <div class="bar">
+      <button class="icon up" type="button" aria-label="単語帳を選ぶ画面にもどる"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <p id="bookName"></p>
+      <span></span>
+    </div>
     <div class="scroll" id="sections"></div>
     <div class="foot">
       <button class="btn main two-line" id="resume" type="button"><span id="resumeName"></span><span id="resumeWhat"></span></button>
-      <button class="quiet small" id="syncBtn" type="button"></button>
     </div>
   </section>
 
@@ -81,6 +92,7 @@
         <span class="stamp yes" aria-hidden="true">言えた</span>
         <p class="no" id="no-of"></p>
         <p class="word" id="word" lang="en"></p>
+        <p class="pron" id="pron"></p>
         <div class="back" id="back" aria-live="polite">
           <div class="mean" id="mean"></div>
           <button class="quiet" id="speak" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/></svg>発音</button>

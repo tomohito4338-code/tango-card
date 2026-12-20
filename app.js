@@ -78,6 +78,35 @@ function putHead(box, w, zoom = 0.45) {
   if (w.head) putPic(box, w, `${w.id}#h`, w.en, zoom);
 }
 
+// 発音。単語帳の発音記号（紙面）と、その横にカタカナ（Claude が作った目安。*…* が強く読む所）
+function kanaNodes(kana) {
+  return kana.split('*').map((part, i) => {
+    const s = document.createElement(i % 2 ? 'b' : 'span');
+    s.textContent = part;
+    return s;
+  }).filter(s => s.textContent);
+}
+
+function putPron(box, w, withPicture = true) {
+  box.replaceChildren();
+  box.dataset.id = w.id;
+  if (w.ipa && withPicture) {
+    const img = new Image();
+    img.alt = '';
+    img.draggable = false;
+    box.append(img);
+    picUrl(`${w.id}#p`).then(url => {
+      if (box.dataset.id === w.id && url) img.src = url; else img.remove();
+    });
+  }
+  if (w.kana) {
+    const kana = document.createElement('span');
+    kana.className = 'kana';
+    kana.append(...kanaNodes(w.kana));
+    box.append(kana);
+  }
+}
+
 function putPic(box, w, key, alt, zoom) {
   box.dataset.id = key;
   picUrl(key).then(url => {
@@ -101,16 +130,18 @@ function putPic(box, w, key, alt, zoom) {
 
 /* ---------- 画面の切りかえ ---------- */
 
-// はじめ（0）→ 枠（1）→ 学習や一覧（2）の3段。スマホの「戻る」で1段ずつ戻る
-const LEVEL = { home: 0, section: 1, ready: 2, card: 2, end: 2, list: 2 };
+// 単語帳を選ぶ（0）→ 単語帳の中の枠の一覧（1）→ 枠（2）→ 学習や一覧（3）の4段。スマホの「戻る」で1段ずつ戻る
+const LEVEL = { shelf: 0, home: 1, section: 2, ready: 3, card: 3, end: 3, list: 3 };
+const PARENT = ['shelf', 'shelf', 'home', 'section'];
 let view = '';
+let shelfBook = ''; // 開いている単語帳
 
 function show(id) {
   view = id;
   for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== id;
   hideToast();
   if (!['ready', 'card'].includes(id)) { stopClock(); keepAwake(false); }
-  ({ home: drawHome, section: drawSection, card: drawCard, end: drawEnd, list: drawList })[id]?.();
+  ({ shelf: drawShelf, home: drawHome, section: drawSection, card: drawCard, end: drawEnd, list: drawList })[id]?.();
 }
 
 function enter(id) {
@@ -122,12 +153,13 @@ function enter(id) {
 
 function leave() {
   if (history.state?.level) history.back();
-  else show(LEVEL[view] === 2 ? 'section' : 'home');
+  else show(PARENT[LEVEL[view]] ?? 'shelf');
 }
 
 addEventListener('popstate', () => {
   if (!store || view === 'setup') return;
-  show(history.state?.level && sec ? 'section' : 'home');
+  const level = history.state?.level ?? 0;
+  show(level >= 2 && sec ? 'section' : level >= 1 && shelfBook ? 'home' : 'shelf');
   syncSoon();
 });
 
@@ -211,26 +243,65 @@ function restNote(words) {
 // 時間がたつと続けられるようになるので、はじめと枠の画面は、ときどき描き直す
 setInterval(() => {
   if (!store || document.hidden) return;
+  if (view === 'shelf') drawShelf();
   if (view === 'home') drawHome();
   if (view === 'section') drawSection();
 }, 30000);
 
+/* ---------- いちばんはじめ（単語帳を選ぶ） ---------- */
+
+function drawShelf() {
+  const books = store.get('words')?.books ?? [];
+  $('shelfBooks').replaceChildren(...books.map(b => {
+    const mine = words.filter(w => w.book === b.id);
+    const el = document.createElement(mine.length ? 'button' : 'div');
+    el.className = mine.length ? 'sec whole book' : 'sec book nobook';
+    const add = (cls, text) => {
+      const x = document.createElement('span');
+      x.className = cls;
+      x.textContent = text;
+      el.append(x);
+      return x;
+    };
+    add('name', b.name);
+    if (!mine.length) {
+      add('lap', 'PDF を入れると使えます');
+      return el;
+    }
+    el.type = 'button';
+    const n = progress(mine, state);
+    const seen = n.total - n.new;
+    add(n.miss ? 'miss' : 'miss good', n.miss ? `できなかった ${n.miss}` : n.new ? '' : '全部できた');
+    add('lap', `1周 ${seen} / ${n.total}`);
+    const bar = document.createElement('i');
+    bar.style.transform = `scaleX(${seen / n.total})`;
+    add('track', '').append(bar);
+    el.onclick = () => openBook(b.id);
+    return el;
+  }));
+  if (!books.length) {
+    const p = document.createElement('p');
+    p.className = 'cap empty';
+    p.textContent = 'まだ単語が入っていません';
+    $('shelfBooks').append(p);
+  }
+  drawSync();
+}
+
+function openBook(id) {
+  shelfBook = id;
+  store.set('book', id);
+  enter('home');
+}
+
+/* ---------- 単語帳の中（枠を選ぶ） ---------- */
+
 function drawHome() {
   const box = $('sections');
-  const many = new Set(sections.map(s => s.book)).size > 1;
-  const names = new Map((store.get('words')?.books ?? []).map(b => [b.id, b.name]));
-  box.replaceChildren();
-  let last = '';
-  for (const s of sections) {
-    if (many && s.book !== last && s.whole) {
-      const h = document.createElement('h2');
-      h.textContent = names.get(s.book);
-      box.append(h);
-    }
-    last = s.book;
-    box.append(sectionButton(s));
-  }
-  if (!sections.length) {
+  const mine = sections.filter(s => s.book === shelfBook);
+  $('bookName').textContent = (store.get('words')?.books ?? []).find(b => b.id === shelfBook)?.name ?? '';
+  box.replaceChildren(...mine.map(sectionButton));
+  if (!mine.length) {
     const p = document.createElement('p');
     p.className = 'cap empty';
     p.textContent = 'まだ単語が入っていません';
@@ -239,8 +310,8 @@ function drawHome() {
 
   // 前の続き。終わっていたら、次のでる度へ進む
   const todo = s => nextOf(s);
-  const parts = sections.filter(s => !s.whole);
-  const before = sections.find(s => s.key === store.get('last'));
+  const parts = mine.filter(s => !s.whole);
+  const before = mine.find(s => s.key === store.get('last'));
   const go = before && todo(before) ? before : parts.find(todo);
   $('resume').hidden = !go;
   if (go) {
@@ -248,7 +319,6 @@ function drawHome() {
     $('resumeWhat').textContent = todo(go);
     $('resume').onclick = () => { choose(go); start(); };
   }
-  drawSync();
 }
 
 function sectionButton(s) {
@@ -450,6 +520,7 @@ function drawCard() {
   $('no-of').textContent = word.no;
   delete $('word').dataset.id;
   putHead($('word'), word, 0.75);
+  putPron($('pron'), word);
   $('word').classList.toggle('long', word.en.length > 13);
   drawDots(state.get(word.id)?.count ?? 0);
   const next = round.items[learn ? 1 : at + 1];
@@ -671,6 +742,13 @@ function wordRow(w, right) {
   const ja = document.createElement('div');
   ja.className = 'ja';
   box.append(en);
+  if (w.kana || w.ipa) {
+    const pron = document.createElement('p');
+    pron.className = 'pron';
+    putPron(pron, w, false);
+    if (w.ipa) { waiting.set(pron, [w, putPron]); eye.observe(pron); }
+    box.append(pron);
+  }
   li.append(box);
   if (right) li.append(right);
   // 紙面は横いっぱいに使うので、単語の下の段に置く
@@ -815,7 +893,7 @@ function syncSoon(ms = 0) {
 
 function showLoading(n, all) {
   loading = `単語帳の意味を受け取っています ${n} / ${all}`;
-  if (view === 'home') drawSync();
+  if (view === 'shelf') drawSync();
   if (view === 'setup') $('connect').textContent = `受け取っています ${n} / ${all}`;
 }
 
@@ -830,12 +908,13 @@ async function syncNow() {
       trouble = e.kind ?? 'error';
     }
   })();
-  if (!$('home').hidden) drawSync();
+  if (view === 'shelf') drawSync();
   await syncing;
   syncing = null;
   loading = '';
   loadWords();
-  if (!$('home').hidden) drawHome();
+  if (view === 'shelf') drawShelf();
+  if (view === 'home') drawHome();
   if (syncAgain) { syncAgain = false; syncSoon(); }
 }
 
@@ -845,7 +924,7 @@ $('syncBtn').onclick = () => {
 };
 
 addEventListener('online', () => syncSoon());
-addEventListener('offline', () => { trouble = 'offline'; if (store && !$('home').hidden) drawSync(); });
+addEventListener('offline', () => { trouble = 'offline'; if (store && view === 'shelf') drawSync(); });
 document.addEventListener('visibilitychange', () => {
   pauseClock(document.hidden);
   if (!store) return;
@@ -862,7 +941,7 @@ function askKey(canGoBack) {
   show('setup');
 }
 
-$('setupBack').onclick = () => show('home');
+$('setupBack').onclick = () => show('shelf');
 
 $('setupForm').onsubmit = async e => {
   e.preventDefault();
@@ -893,7 +972,7 @@ $('setupForm').onsubmit = async e => {
   trouble = '';
   await store.set('cfg', cfg);
   loadWords();
-  show('home');
+  show('shelf');
 };
 
 /* ---------- はじまり ---------- */
@@ -910,7 +989,7 @@ async function startDemo() {
     store.set('words', cleanWords(JSON.parse(DEMO.textContent)));
     loadWords();
     while (history.state?.level) { history.back(); await new Promise(r => setTimeout(r, 60)); }
-    show('home');
+    show('shelf');
   };
 }
 
@@ -921,7 +1000,8 @@ async function main() {
   if (DEMO) await startDemo();
 
   loadWords();
-  if (DEMO || store.get('cfg')) show('home');
+  shelfBook = store.get('book') ?? '';
+  if (DEMO || store.get('cfg')) show('shelf');
   else askKey(false);
 
   if (DEMO) return;

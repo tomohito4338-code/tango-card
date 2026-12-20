@@ -134,6 +134,14 @@ input {
 .en .head img { display: block; max-width: 100%; height: auto; pointer-events: none; mix-blend-mode: multiply; }
 .mean img, .ja img { display: block; max-width: 100%; height: auto; pointer-events: none; mix-blend-mode: multiply; }
 .mean img { margin: 0 auto; }
+.pron { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; font-size: 19px; line-height: 1.3; }
+.pron:empty { display: none; }
+.pron img { height: 31px; width: auto; pointer-events: none; mix-blend-mode: multiply; }
+.pron b { font-weight: 700; }
+.list .pron { justify-content: flex-start; margin-top: 2px; font-size: 14px; gap: 2px 8px; color: var(--ink); }
+.list .pron img { height: 20px; }
+.book.nobook { cursor: default; }
+.book.nobook .name { color: var(--sub); }
 .no { font-size: 14px; color: var(--sub); font-variant-numeric: tabular-nums; }
 .en .no { margin-left: 10px; font: 400 13px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
 .dots { display: flex; gap: 8px; padding-top: 4px; }
@@ -171,7 +179,7 @@ input {
 .covered .ja.peek img { visibility: visible; }
 
 @media (prefers-color-scheme: dark) {
-  .mean img, .ja img, .word img, .en .head img { filter: invert(1) hue-rotate(180deg) brightness(1.15); mix-blend-mode: screen; }
+  .mean img, .ja img, .word img, .en .head img, .pron img { filter: invert(1) hue-rotate(180deg) brightness(1.15); mix-blend-mode: screen; }
 }
 
 /* おわりと一覧 */

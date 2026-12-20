@@ -160,7 +160,7 @@ export function cleanWords(data) {
     if (seen.has(w.id)) continue;
     seen.add(w.id);
     // pic は、意味を紙面の画像で持っている語
-    words.push({ id: w.id, en: w.en, ja: String(w.ja ?? ''), book: String(w.book ?? ''), part: String(w.part ?? ''), no: String(w.no ?? ''), pic: Boolean(w.pic), head: Boolean(w.head) });
+    words.push({ id: w.id, en: w.en, ja: String(w.ja ?? ''), book: String(w.book ?? ''), part: String(w.part ?? ''), no: String(w.no ?? ''), pic: Boolean(w.pic), head: Boolean(w.head), ipa: Boolean(w.ipa), kana: String(w.kana ?? '') });
   }
   const named = list => (Array.isArray(list) ? list : []).filter(x => x && typeof x.id === 'string' && typeof x.name === 'string');
   const books = named(data.books).map(b => ({

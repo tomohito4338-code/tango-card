@@ -6,7 +6,7 @@ const $ = id => document.getElementById(id);
 const LOCAL = location.hostname === 'localhost';
 const DEMO = document.getElementById('demo-data'); // デモ版のページにだけある
 const REPO = 'tango-data';
-const APP_VERSION = 22; // sw.js の VERSION と同じ数にする（確かめの中で調べている）
+const APP_VERSION = 23; // sw.js の VERSION と同じ数にする（確かめの中で調べている）
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 let store;

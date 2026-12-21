@@ -6,7 +6,7 @@ const $ = id => document.getElementById(id);
 const LOCAL = location.hostname === 'localhost';
 const DEMO = document.getElementById('demo-data'); // デモ版のページにだけある
 const REPO = 'tango-data';
-const APP_VERSION = 21; // sw.js の VERSION と同じ数にする（確かめの中で調べている）
+const APP_VERSION = 22; // sw.js の VERSION と同じ数にする（確かめの中で調べている）
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 let store;
@@ -103,15 +103,7 @@ function putHead(box, w, zoom = 0.45) {
   if (w.head) putPic(box, w, `${w.id}#h`, w.en, zoom);
 }
 
-// 発音。単語帳の発音記号（紙面）と、その横にカタカナ（Claude が作った目安。*…* が強く読む所）
-function kanaNodes(kana) {
-  return kana.split('*').map((part, i) => {
-    const s = document.createElement(i % 2 ? 'b' : 'span');
-    s.textContent = part;
-    return s;
-  }).filter(s => s.textContent);
-}
-
+// 発音。単語帳の発音記号（紙面から切り出したもの）
 function putPron(box, w, withPicture = true) {
   box.replaceChildren();
   box.dataset.id = w.id;
@@ -124,13 +116,8 @@ function putPron(box, w, withPicture = true) {
       if (box.dataset.id === w.id && url) img.src = url; else img.remove();
     });
   }
-  if (w.kana) {
-    const kana = document.createElement('span');
-    kana.className = 'kana';
-    kana.append(...kanaNodes(w.kana));
-    box.append(kana);
-  }
 }
+
 
 function putPic(box, w, key, alt, zoom) {
   box.dataset.id = key;
@@ -830,7 +817,7 @@ function wordRow(w, right) {
   const ja = document.createElement('div');
   ja.className = 'ja';
   box.append(en);
-  if (w.kana || w.ipa) {
+  if (w.ipa) {
     const pron = document.createElement('p');
     pron.className = 'pron';
     putPron(pron, w, false);

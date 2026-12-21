@@ -135,11 +135,10 @@ input {
 .en .head img { display: block; max-width: 100%; height: auto; pointer-events: none; mix-blend-mode: multiply; }
 .mean img, .ja img { display: block; max-width: 100%; height: auto; pointer-events: none; mix-blend-mode: multiply; }
 .mean img { margin: 0 auto; }
-/* 発音記号（紙面）とカタカナは、いつも横に並べる。長いときは、記号を縮め、カタカナを折り返す */
+/* 発音記号（紙面）。長いときは縮める */
 .pron { display: flex; align-items: center; justify-content: center; flex-wrap: nowrap; gap: 12px; margin-top: 8px; font-size: 19px; line-height: 1.3; }
 .pron:empty { display: none; }
 .pron img { flex: none; width: auto; height: auto; max-height: 31px; max-width: 55%; pointer-events: none; mix-blend-mode: multiply; }
-.pron .kana { min-width: 0; overflow-wrap: anywhere; text-align: left; }
 .pron b { font-weight: 700; }
 .list .pron { justify-content: flex-start; margin-top: 2px; font-size: 14px; gap: 8px; color: var(--ink); }
 .list .pron img { max-height: 20px; }

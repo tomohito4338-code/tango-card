@@ -2,16 +2,22 @@
 // アプリのファイルを直したら、必ず VERSION を変える（変えないと、直したものが端末に届かない）。
 
 const PREFIX = 'tango-card-';
-const VERSION = `${PREFIX}18`;
+const VERSION = `${PREFIX}19`;
 const FILES = [
   './', 'index.html', 'app.css', 'app.js', 'logic.js', 'store.js', 'sync.js',
   'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png',
 ];
 
+// 置き場所の途中（CDN）は、ファイルを10分ほどとっておくことがある。送った直後でも新しいものを受け取るように、
+// 版の印をつけて頼み、元の名前でしまう
 self.addEventListener('install', e => {
   e.waitUntil(
     caches.open(VERSION)
-      .then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' }))))
+      .then(c => Promise.all(FILES.map(async f => {
+        const res = await fetch(new Request(`${f}${f.includes('?') ? '&' : '?'}v=${VERSION}`, { cache: 'reload' }));
+        if (!res.ok) throw new Error(`${f} ${res.status}`);
+        await c.put(f, res);
+      })))
       .then(() => self.skipWaiting()),
   );
 });

@@ -6,7 +6,7 @@ const $ = id => document.getElementById(id);
 const LOCAL = location.hostname === 'localhost';
 const DEMO = document.getElementById('demo-data'); // デモ版のページにだけある
 const REPO = 'tango-data';
-const APP_VERSION = 18; // sw.js の VERSION と同じ数にする（確かめの中で調べている）
+const APP_VERSION = 19; // sw.js の VERSION と同じ数にする（確かめの中で調べている）
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 let store;
@@ -720,15 +720,47 @@ const canSpeak = 'speechSynthesis' in window;
 $('speak').hidden = !canSpeak;
 if (canSpeak) speechSynthesis.getVoices();
 
-function speak(en) {
-  const say = new SpeechSynthesisUtterance(en.replace(/[~〜～…()（）[\]]/g, ' '));
+let saying = null; // 話している途中で消えてしまわないように、持っておく
+let sayTimer;
+
+function utterance(text, voice) {
+  const say = new SpeechSynthesisUtterance(text);
   say.lang = 'en-US';
-  const voice = speechSynthesis.getVoices()
-    .find(v => v.localService && /^en[-_]US/i.test(v.lang) && /Samantha|Ava|Allison|Aria|Jenny|Zira/.test(v.name));
   if (voice) say.voice = voice;
   say.rate = 0.9;
-  speechSynthesis.cancel();
-  speechSynthesis.speak(say);
+  saying = say;
+  return say;
+}
+
+// 端末の読み上げが止まったままのことや、選んだ声が使えないことがある。
+// 止まっていたら動かし直し、選んだ声で話し始めないときは、声を選ばずにもう一度話す。それでもだめなら、理由を出す
+function speak(en) {
+  const synth = speechSynthesis;
+  const text = en.replace(/[~〜～…()（）[\]]/g, ' ');
+  clearTimeout(sayTimer);
+  if (synth.speaking || synth.pending) synth.cancel();
+  if (synth.paused) synth.resume();
+  const voice = synth.getVoices()
+    .find(v => v.localService && /^en[-_]US/i.test(v.lang) && /Samantha|Ava|Allison|Aria|Jenny|Zira/.test(v.name));
+  let started = false;
+  let retried = false;
+  const fail = why => toast(`音を出せませんでした（${why}）。端末の読み上げの設定を確かめてください`);
+  const again = () => {
+    if (started || retried) return;
+    retried = true;
+    clearTimeout(sayTimer);
+    synth.cancel();
+    const plain = utterance(text, null);
+    plain.onstart = () => { started = true; };
+    plain.onerror = e => { if (!['interrupted', 'canceled'].includes(e.error)) fail(e.error || 'error'); };
+    synth.speak(plain);
+    sayTimer = setTimeout(() => { if (!started) fail(synth.getVoices().length ? 'no-start' : 'no-voice'); }, 4000);
+  };
+  const say = utterance(text, voice);
+  say.onstart = () => { started = true; clearTimeout(sayTimer); };
+  say.onerror = e => { if (!['interrupted', 'canceled'].includes(e.error)) again(); };
+  synth.speak(say);
+  sayTimer = setTimeout(again, 2000);
 }
 
 $('speak').onclick = () => speak(current().en);
@@ -960,6 +992,7 @@ document.addEventListener('visibilitychange', () => {
   pauseClock(document.hidden);
   if (!store) return;
   if (!document.hidden && running) keepAwake(true);
+  if (!document.hidden) navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {}); // 新しい版があるかを見る
   if (document.hidden ? store.pending().length : true) syncSoon();
 });
 

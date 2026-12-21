@@ -6,7 +6,7 @@ const $ = id => document.getElementById(id);
 const LOCAL = location.hostname === 'localhost';
 const DEMO = document.getElementById('demo-data'); // デモ版のページにだけある
 const REPO = 'tango-data';
-const APP_VERSION = 19; // sw.js の VERSION と同じ数にする（確かめの中で調べている）
+const APP_VERSION = 20; // sw.js の VERSION と同じ数にする（確かめの中で調べている）
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 let store;
@@ -732,37 +732,62 @@ function utterance(text, voice) {
   return say;
 }
 
-// 端末の読み上げが止まったままのことや、選んだ声が使えないことがある。
-// 止まっていたら動かし直し、選んだ声で話し始めないときは、声を選ばずにもう一度話す。それでもだめなら、理由を出す
+// 遊びの声（効果音のような声）は使わない
+const ODD_VOICE = /Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Good News|Jester|Organ|Superstar|Trinoids|Whisper|Wobble|Zarvox|Junior|Ralph|Kathy|Fred/;
+
+// 試す英語の声の順番。前に話せた声、聞きやすいアメリカ英語の声、ほかのアメリカ英語、イギリスなどの英語の順
+function voiceList() {
+  const rank = v => {
+    if (v.name === store.get('voice')) return 0;
+    if (/^en[-_]US/i.test(v.lang) && /Samantha|Ava|Allison|Aria|Jenny|Zira/.test(v.name)) return 1;
+    if (/^en[-_]US/i.test(v.lang)) return 2;
+    if (/^en[-_](GB|AU|IE|CA|NZ)/i.test(v.lang)) return 3;
+    return 4;
+  };
+  return speechSynthesis.getVoices()
+    .filter(v => /^en[-_]/i.test(v.lang) && !ODD_VOICE.test(v.name))
+    .sort((a, b) => rank(a) - rank(b))
+    .slice(0, 5);
+}
+
+// 端末の読み上げは、声によって失敗することがある（synthesis-failed など）。
+// 話し始めない声は次の声に替えて試し、話せた声を覚えて次から先に使う。全部だめなら、理由を出す
 function speak(en) {
   const synth = speechSynthesis;
   const text = en.replace(/[~〜～…()（）[\]]/g, ' ');
   clearTimeout(sayTimer);
   if (synth.speaking || synth.pending) synth.cancel();
   if (synth.paused) synth.resume();
-  const voice = synth.getVoices()
-    .find(v => v.localService && /^en[-_]US/i.test(v.lang) && /Samantha|Ava|Allison|Aria|Jenny|Zira/.test(v.name));
-  let started = false;
-  let retried = false;
-  const fail = why => toast(`音を出せませんでした（${why}）。端末の読み上げの設定を確かめてください`);
-  const again = () => {
-    if (started || retried) return;
-    retried = true;
+  const tries = [...voiceList(), null]; // 最後は、声を選ばずに英語で
+  let n = 0;
+  let why = '';
+  const next = () => {
     clearTimeout(sayTimer);
-    synth.cancel();
-    const plain = utterance(text, null);
-    plain.onstart = () => { started = true; };
-    plain.onerror = e => { if (!['interrupted', 'canceled'].includes(e.error)) fail(e.error || 'error'); };
-    synth.speak(plain);
-    sayTimer = setTimeout(() => { if (!started) fail(synth.getVoices().length ? 'no-start' : 'no-voice'); }, 4000);
+    if (n >= tries.length) {
+      toast(`英語の声で読み上げられませんでした（${why || 'no-start'}）。スマホを再起動するか、設定で英語の声を確かめてください`, '閉じる');
+      return;
+    }
+    const voice = tries[n++];
+    const say = utterance(text, voice);
+    let over = false;
+    const giveUp = reason => {
+      if (over) return;
+      over = true;
+      why = reason;
+      synth.cancel();
+      next();
+    };
+    say.onstart = () => {
+      over = true;
+      clearTimeout(sayTimer);
+      if (voice) store.set('voice', voice.name);
+    };
+    say.onerror = e => { if (!['interrupted', 'canceled'].includes(e.error)) giveUp(e.error || 'error'); };
+    synth.speak(say);
+    sayTimer = setTimeout(() => giveUp(why || 'no-start'), 1500);
   };
-  const say = utterance(text, voice);
-  say.onstart = () => { started = true; clearTimeout(sayTimer); };
-  say.onerror = e => { if (!['interrupted', 'canceled'].includes(e.error)) again(); };
-  synth.speak(say);
-  sayTimer = setTimeout(again, 2000);
+  next();
 }
-
 $('speak').onclick = () => speak(current().en);
 
 /* ---------- おわり ---------- */

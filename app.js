@@ -6,7 +6,7 @@ const $ = id => document.getElementById(id);
 const LOCAL = location.hostname === 'localhost';
 const DEMO = document.getElementById('demo-data'); // デモ版のページにだけある
 const REPO = 'tango-data';
-const APP_VERSION = 20; // sw.js の VERSION と同じ数にする（確かめの中で調べている）
+const APP_VERSION = 21; // sw.js の VERSION と同じ数にする（確かめの中で調べている）
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 let store;
@@ -788,7 +788,8 @@ function speak(en) {
   };
   next();
 }
-$('speak').onclick = () => speak(current().en);
+// 読みが2つある語は、単語帳の読みになるつづり（say）を声に渡す
+$('speak').onclick = () => speak(current().say || current().en);
 
 /* ---------- おわり ---------- */
 

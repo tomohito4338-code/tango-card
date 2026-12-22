@@ -160,7 +160,11 @@ export function cleanWords(data) {
     if (seen.has(w.id)) continue;
     seen.add(w.id);
     // pic は、意味を紙面の画像で持っている語
-    words.push({ id: w.id, en: w.en, ja: String(w.ja ?? ''), book: String(w.book ?? ''), part: String(w.part ?? ''), no: String(w.no ?? ''), pic: Boolean(w.pic), head: Boolean(w.head), ipa: Boolean(w.ipa), say: String(w.say ?? '') });
+    words.push({ id: w.id, en: w.en, ja: String(w.ja ?? ''), book: String(w.book ?? ''), part: String(w.part ?? ''), no: String(w.no ?? ''), pic: Boolean(w.pic), head: Boolean(w.head), ipa: Boolean(w.ipa), say: String(w.say ?? ''),
+      // 発音記号の暗記帳。記号のカード：sym は記号（_ で囲んだ所は斜体）、ex は例の語の id、tab は表の例の画像があるか。
+      // 読む練習のカード：of は発音記号を見せる語の id、for はその語が例になっている記号
+      sym: String(w.sym ?? w.en), hint: String(w.hint ?? ''), near: String(w.near ?? ''), ex: Array.isArray(w.ex) ? w.ex.map(String) : [],
+      tab: Boolean(w.tab), of: String(w.of ?? ''), for: Array.isArray(w.for) ? w.for.map(String) : [] });
   }
   const named = list => (Array.isArray(list) ? list : []).filter(x => x && typeof x.id === 'string' && typeof x.name === 'string');
   const books = named(data.books).map(b => ({

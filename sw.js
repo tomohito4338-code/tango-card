@@ -2,7 +2,7 @@
 // アプリのファイルを直したら、必ず VERSION を変える（変えないと、直したものが端末に届かない）。
 
 const PREFIX = 'tango-card-';
-const VERSION = `${PREFIX}23`;
+const VERSION = `${PREFIX}24`;
 const FILES = [
   './', 'index.html', 'app.css', 'app.js', 'logic.js', 'store.js', 'sync.js',
   'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png',

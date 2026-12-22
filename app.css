@@ -98,7 +98,7 @@ input {
 .icon svg { width: 24px; height: 24px; }
 
 /* 学習する枠 */
-#sections { display: flex; flex-direction: column; gap: 12px; }
+#sections, #shelfBooks { display: flex; flex-direction: column; gap: 12px; }
 #sections h2 { padding-top: 8px; }
 .sec {
   display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 2px 12px; flex: none;
@@ -135,13 +135,35 @@ input {
 .en .head img { display: block; max-width: 100%; height: auto; pointer-events: none; mix-blend-mode: multiply; }
 .mean img, .ja img { display: block; max-width: 100%; height: auto; pointer-events: none; mix-blend-mode: multiply; }
 .mean img { margin: 0 auto; }
+/* 発音記号の暗記帳。記号のカードと、読む練習のカード */
+.word.sym { font-family: "Noto Serif", "Charis SIL", Cambria, "Times New Roman", serif; font-weight: 400; font-size: clamp(56px, 20vw, 84px); overflow-wrap: normal; }
+.word.reading { font: 400 15px/1.6 -apple-system, BlinkMacSystemFont, "Noto Sans JP", sans-serif; }
+.word.reading img { max-height: 58px; max-width: 100%; width: auto; }
+.word.sym + .pron, .word.reading + .pron { font-size: 15px; color: var(--sub); }
+.word.sym ~ .back { min-height: 40px; padding-top: 12px; }
+.open .word.sym { font-size: 52px; }
+.view:not(.open) .word.sym ~ .back > * { display: none; }
+.mean.sheet { padding: 0 8px; font-size: 16px; line-height: 1.6; text-align: left; }
+.sheet h3 { margin: 10px 0 2px; font-size: 13px; font-weight: 500; color: var(--sub); }
+.sheet h3:first-child { margin-top: 0; }
+.sheet i, .en i, .ja i, .cap i { font-family: "Noto Serif", "Charis SIL", Cambria, "Times New Roman", serif; }
+.bits li { display: flex; align-items: center; gap: 10px; min-height: 30px; }
+.bits img { display: block; width: auto; margin: 0; pointer-events: none; mix-blend-mode: multiply; }
+.bits .easy img { max-height: 26px; }
+.bits .bit-en { min-width: 84px; font-family: ui-serif, Georgia, "Noto Serif", serif; font-weight: 600; font-size: 17px; }
+.bits .pron { margin: 0; flex: 1; justify-content: flex-start; }
+.bits .pron img { max-height: 25px; max-width: 100%; }
+.en .symhead { font-family: "Noto Serif", "Charis SIL", Cambria, "Times New Roman", serif; font-weight: 400; font-size: 24px; }
+.answer { font-family: ui-serif, Georgia, "Noto Serif", serif; font-weight: 600; font-size: clamp(28px, 9vw, 40px); line-height: 1.25; }
 /* 発音記号（紙面）。長いときは縮める */
 .pron { display: flex; align-items: center; justify-content: center; flex-wrap: nowrap; gap: 12px; margin-top: 8px; font-size: 19px; line-height: 1.3; }
 .pron:empty { display: none; }
 .pron img { flex: none; width: auto; height: auto; max-height: 31px; max-width: 55%; pointer-events: none; mix-blend-mode: multiply; }
 .pron b { font-weight: 700; }
-.list .pron { justify-content: flex-start; margin-top: 2px; font-size: 14px; gap: 8px; color: var(--ink); }
+/* 一覧の画像は、見える所に来てから読む。空のうちも場所をとっておかないと、見えたことにならない */
+.list .pron, .list .pron:empty { display: flex; justify-content: flex-start; min-height: 20px; margin-top: 2px; font-size: 14px; gap: 8px; color: var(--ink); }
 .list .pron img { max-height: 20px; }
+#shelfBooks .book { margin-bottom: 0; padding-block: 20px 22px; }
 .book.nobook { cursor: default; }
 .book.nobook .name { color: var(--sub); }
 .no { font-size: 14px; color: var(--sub); font-variant-numeric: tabular-nums; }
@@ -181,7 +203,7 @@ input {
 .covered .ja.peek img { visibility: visible; }
 
 @media (prefers-color-scheme: dark) {
-  .mean img, .ja img, .word img, .en .head img, .pron img { filter: invert(1) hue-rotate(180deg) brightness(1.15); mix-blend-mode: screen; }
+  .mean img, .ja img, .word img, .en .head img, .pron img, .bits img { filter: invert(1) hue-rotate(180deg) brightness(1.15); mix-blend-mode: screen; }
 }
 
 /* おわりと一覧 */
@@ -205,6 +227,15 @@ input {
   border-radius: 14px; background: var(--main); color: var(--on-main); font-size: 15px;
 }
 .toast button { min-height: 32px; border: 0; background: none; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+
+@media (max-height: 700px) {
+  .word.sym { font-size: 64px; }
+  .open .word.sym { font-size: 40px; }
+  .word.sym ~ .back { padding-top: 4px; gap: 4px; }
+  .mean.sheet { font-size: 14px; line-height: 1.5; }
+  .sheet h3 { margin-top: 6px; }
+  .bits li { min-height: 26px; }
+}
 
 @media (max-height: 560px) {
   .back { min-height: 150px; padding-top: 10px; gap: 6px; }

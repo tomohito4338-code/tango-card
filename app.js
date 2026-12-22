@@ -6,11 +6,12 @@ const $ = id => document.getElementById(id);
 const LOCAL = location.hostname === 'localhost';
 const DEMO = document.getElementById('demo-data'); // デモ版のページにだけある
 const REPO = 'tango-data';
-const APP_VERSION = 23; // sw.js の VERSION と同じ数にする（確かめの中で調べている）
+const APP_VERSION = 24; // sw.js の VERSION と同じ数にする（確かめの中で調べている）
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 let store;
 let words = [];
+let byId = new Map(); // 語のid → 語
 let books = []; // 単語帳
 let sections = []; // 学習する枠（まとめて、でる度A、でる度B……）
 let sec = null; // 今いる枠
@@ -47,7 +48,7 @@ function loadWords() {
   sections = sectionsOf(data);
   sec = sections.find(s => s.key === sec?.key) ?? null;
   // 学習の途中で新しい語のファイルが届いたときは、今のかたまりの語も、届いた形に入れかえる
-  const byId = new Map(words.map(w => [w.id, w]));
+  byId = new Map(words.map(w => [w.id, w]));
   const fresh = list => list.map(w => byId.get(w.id) ?? w);
   if (round) round.items = fresh(round.items);
   if (drill) { drill.items = fresh(drill.items); drill.pile = fresh(drill.pile); }
@@ -62,13 +63,38 @@ function syncChanged(kind) {
     if (view === 'home') drawHome();
     if (view === 'section') drawSection();
   }
-  if (view === 'card' && round && current()) putPron($('pron'), current());
+  if (view === 'card' && round && current()) { putFront(current()); if (open) putAnswer($('mean'), current()); }
 }
 
 // 新しい版が届いたら、単語帳を選ぶ画面にいるときに読み直して、すぐに新しい版にする（学習の途中では読み直さない）
 let newer = false;
 function useNewer() {
   if (newer && view === 'shelf' && !syncing) location.reload();
+}
+
+/* ---------- カードの種類と、ことば ---------- */
+
+const isSymbol = w => w.ex.length > 0; // 記号を見て、出し方を思い出すカード
+const isReading = w => Boolean(w.of); // 発音記号だけを見て、読むカード
+
+// 枠によって変わることば。記号は「1つ、2つ」、単語は「1語、2語」と数える
+function talk(s) {
+  const w = s.words[0];
+  return {
+    noun: w && isSymbol(w) ? '記号' : '単語',
+    unit: w && isSymbol(w) ? 'つ' : '語',
+    can: w && isReading(w) ? '読め' : '言え', // 〜た、〜ない、〜ました
+  };
+}
+
+// _ で囲んだ所を斜体にして入れる
+function putRich(box, text) {
+  box.replaceChildren(...text.split('_').map((part, i) => {
+    if (i % 2 === 0) return document.createTextNode(part);
+    const it = document.createElement('i');
+    it.textContent = part;
+    return it;
+  }));
 }
 
 /* ---------- 意味（文字か、単語帳の紙面） ---------- */
@@ -93,32 +119,92 @@ async function picUrl(id) {
 
 // 意味を box に入れる。zoom は、短い意味を大きく見せるときの上限
 function putMeaning(box, w, zoom = 0) {
-  box.textContent = w.ja;
+  if (isReading(w)) { putRich(box, `${w.for.join('、')} の例`); return; }
+  putRich(box, w.ja);
   if (w.pic) putPic(box, w, w.id, `${w.no} ${w.en} の意味（単語帳の紙面）`, zoom);
 }
 
 // 見出しを box に入れる。紙面の見出しがある語（熟語など）は、「〜」や斜体もそのまま見せる
 function putHead(box, w, zoom = 0.45) {
+  if (isSymbol(w)) { box.classList.add('symhead'); putRich(box, w.sym); return; }
   box.textContent = w.en;
   if (w.head) putPic(box, w, `${w.id}#h`, w.en, zoom);
 }
 
-// 発音。単語帳の発音記号（紙面から切り出したもの）
+// 発音記号（紙面から切り出したもの）の画像の名前。読む練習のカードは、もとの語のものを見せる
+const pronKey = w => (w.ipa ? `${w.id}#p` : w.of ? `${w.of}#p` : '');
+
+// 小さな紙面（発音記号など）を1つ入れる。まだ届いていないときは missing を出す
+function putBit(box, key, missing = '') {
+  box.dataset.id = key;
+  const img = new Image();
+  img.alt = '';
+  img.draggable = false;
+  box.replaceChildren(img);
+  picUrl(key).then(url => {
+    if (box.dataset.id !== key) return;
+    if (url) img.src = url; else box.textContent = missing;
+  });
+}
+
 function putPron(box, w, withPicture = true) {
   box.replaceChildren();
-  box.dataset.id = w.id;
-  if (w.ipa && withPicture) {
-    const img = new Image();
-    img.alt = '';
-    img.draggable = false;
-    box.append(img);
-    picUrl(`${w.id}#p`).then(url => {
-      if (box.dataset.id === w.id && url) img.src = url; else img.remove();
-    });
+  delete box.dataset.id;
+  if (pronKey(w) && withPicture) putBit(box, pronKey(w));
+}
+
+// カードの表。記号のカードは記号だけ、読む練習のカードは発音記号だけを見せる
+function putFront(w) {
+  const word = $('word');
+  delete word.dataset.id;
+  word.classList.remove('symhead');
+  word.classList.toggle('sym', isSymbol(w));
+  word.classList.toggle('reading', isReading(w));
+  word.classList.toggle('long', !isSymbol(w) && !isReading(w) && w.en.length > 13);
+  $('no-of').textContent = isReading(w) ? '' : w.no;
+  if (isReading(w)) {
+    putBit(word, pronKey(w), '発音記号をまだ受け取っていません。電波のある所で、はじめの画面を開いておいてください');
+    delete $('pron').dataset.id;
+    $('pron').textContent = '記号を見て、声に出して読む';
+  } else {
+    putHead(word, w, 0.75);
+    putPron($('pron'), w);
+    if (w.hint) $('pron').textContent = w.hint;
   }
 }
 
-
+// カードの裏
+function putAnswer(box, w) {
+  delete box.dataset.id;
+  box.classList.toggle('sheet', isSymbol(w));
+  const make = (tag, cls, text = '') => { const x = document.createElement(tag); x.className = cls; putRich(x, text); return x; };
+  if (isReading(w)) {
+    const en = make('p', 'answer');
+    en.lang = 'en';
+    en.textContent = w.en;
+    box.replaceChildren(en, make('p', 'cap', `${w.no}　${w.for.join('、')} の例`));
+  } else if (isSymbol(w)) {
+    const list = make('ul', 'bits');
+    if (w.tab) { const li = make('li', 'easy'); putBit(li, `${w.id}#t`); list.append(li); }
+    for (const x of w.ex.map(id => byId.get(id)).filter(Boolean)) {
+      const li = make('li', '');
+      const en = make('span', 'bit-en');
+      en.lang = 'en';
+      en.textContent = x.en;
+      const pron = make('span', 'pron');
+      putPron(pron, x);
+      li.append(make('span', 'no', x.no), en, pron);
+      list.append(li);
+    }
+    box.replaceChildren(
+      make('h3', '', w.tab ? '出し方' : 'きまり'), make('p', '', w.ja),
+      make('h3', '', '単語帳の例'), list,
+      make('h3', '', 'まぎらわしい記号'), make('p', '', w.near),
+    );
+  } else {
+    putMeaning(box, w, 0.5);
+  }
+}
 function putPic(box, w, key, alt, zoom) {
   box.dataset.id = key;
   picUrl(key).then(url => {
@@ -236,21 +322,21 @@ async function keepAwake(on) {
 /* ---------- はじめ（学習する枠を選ぶ） ---------- */
 
 // その枠で、次にすること
-const DRILL = `${CHUNK}語ずつ覚える`;
+const drillName = s => `${CHUNK}${talk(s).unit}ずつ覚える`;
 function nextOf(s) {
   const n = progress(s.words, state);
   if (n.new) return n.new === n.total ? '1周を始める' : '1周の続き';
-  if (savedDrill(s)) return `${DRILL}（続きから）`;
-  return n.miss && !restUntil(s.words, state) ? DRILL : '';
+  if (savedDrill(s)) return `${drillName(s)}（続きから）`;
+  return n.miss && !restUntil(s.words, state) ? drillName(s) : '';
 }
 
 // 覚えたばかりの単語しか残っていないときの案内
-function restNote(words) {
-  const until = restUntil(words, state);
+function restNote(s) {
+  const until = restUntil(s.words, state);
   if (!until) return '';
   const at = new Date(until);
   const wait = Math.max(1, Math.ceil((until - Date.now()) / 60000));
-  return `残っているのは、覚えたばかりの単語だけです。${at.getHours()}:${String(at.getMinutes()).padStart(2, '0')}から（あと${wait}分）続けられます`;
+  return `残っているのは、覚えたばかりの${talk(s).noun}だけです。${at.getHours()}:${String(at.getMinutes()).padStart(2, '0')}から（あと${wait}分）続けられます`;
 }
 
 // 時間がたつと続けられるようになるので、はじめと枠の画面は、ときどき描き直す
@@ -323,7 +409,7 @@ function drawHome() {
   // 前の続き。終わっていたら、次のでる度へ進む
   const todo = s => nextOf(s);
   const parts = mine.filter(s => !s.whole);
-  const before = mine.find(s => s.key === store.get('last'));
+  const before = mine.find(s => s.key === (store.get(`last:${shelfBook}`) ?? store.get('last')));
   const go = before && todo(before) ? before : parts.find(todo);
   $('resume').hidden = !go;
   if (go) {
@@ -358,7 +444,7 @@ function sectionButton(s) {
 
 function choose(s) {
   sec = s;
-  store.set('last', s.key);
+  store.set(`last:${s.book}`, s.key); // 暗記帳ごとに覚えておく
 }
 
 /* ---------- 枠の中（でる度A など） ---------- */
@@ -367,20 +453,21 @@ function drawSection() {
   const n = progress(sec.words, state);
   const seen = n.total - n.new;
   $('secName').textContent = sec.name;
-  $('secCap').textContent = n.new ? '1周で見た単語' : 'できなかった単語';
+  const { noun } = talk(sec);
+  $('secCap').textContent = n.new ? `1周で見た${noun}` : `できなかった${noun}`;
   $('secNum').textContent = n.new ? seen : n.miss;
   $('secOf').textContent = n.new ? ` / ${n.total}` : '';
   $('secNote').textContent = n.new
-    ? (n.miss ? `できなかった単語 ${n.miss}` : '')
-    : n.miss ? (n.done ? `5回できて外れた単語 ${n.done}` : '') : '全部できました';
+    ? (n.miss ? `できなかった${noun} ${n.miss}` : '')
+    : n.miss ? (n.done ? `5回できて外れた${noun} ${n.done}` : '') : '全部できました';
   $('goFirst').hidden = !n.new;
   $('goFirst').textContent = seen ? '1周の続き' : '1周を始める';
   $('goFirst').className = 'btn main';
-  const rest = restNote(sec.words);
+  const rest = restNote(sec);
   const saved = savedDrill(sec);
   if (rest && !saved) $('secNote').textContent = rest;
   $('goStudy').hidden = !saved && (!n.miss || Boolean(rest));
-  $('goStudy').textContent = saved ? `${DRILL}（続きから）` : DRILL;
+  $('goStudy').textContent = saved ? `${drillName(sec)}（続きから）` : drillName(sec);
   $('goStudy').className = n.new ? 'btn' : 'btn main';
 }
 
@@ -413,17 +500,22 @@ function startFirst() {
 //           quizDone: 最初のテストが終わったか, cleared, pile: 覚える単語, tries }
 let drill = null;
 
-// 途中でやめたかたまりは、この端末に覚えておき、次はそこから始める。
-// 最初のテストで答えた単語は、もう一度数えない
+// 途中でやめたかたまりは、暗記帳ごとに1つ、この端末に覚えておき、次はそこから始める。
+// （ほかの暗記帳を始めても、消えない）最初のテストで答えた単語は、もう一度数えない
 function saveDrill() {
-  store.set('drill', drill && {
+  store.set('drills', { ...store.get('drills'), [sec.book]: {
     key: sec.key, ids: drill.items.map(w => w.id), n: drill.n, asked: [...drill.asked],
     firstOk: [...drill.firstOk], quizDone: drill.quizDone, tries: drill.tries,
-  });
+  } });
+}
+
+function forgetDrill() {
+  const { [sec.book]: gone, ...rest } = store.get('drills') ?? {};
+  store.set('drills', rest);
 }
 
 function savedDrill(s) {
-  const d = store.get('drill');
+  const d = store.get('drills')?.[s.book];
   return d && d.key === s.key && d.ids.some(id => s.words.some(w => w.id === id)) ? d : null;
 }
 
@@ -436,7 +528,7 @@ function startChunk(fresh) {
     // 最初のテストを全部答えたところで閉じたときは、テストは終わったものとする
     if (!drill.quizDone && drill.asked.size < drill.items.length) return ready('quiz');
     drill.quizDone = true;
-    if (drill.items.every(w => drill.firstOk.has(w.id))) { store.set('drill', null); return startChunk(false); }
+    if (drill.items.every(w => drill.firstOk.has(w.id))) { forgetDrill(); return startChunk(false); }
     drill.pile = drill.items;
     saveDrill();
     return ready('learn');
@@ -452,12 +544,12 @@ function startChunk(fresh) {
 // 途中でやめたかたまりを続けるときは、「続き」とわかるように出す
 const READY = {
   quiz: () => drill.asked.size || drill.resumed
-    ? `${drill.n}つ目のかたまりの続き\n最初のテスト（あと${drill.items.length - drill.asked.size}語）`
-    : `${drill.n}つ目のかたまり（${drill.items.length}語）\n最初のテスト`,
+    ? `${drill.n}つ目のかたまりの続き\n最初のテスト（あと${drill.items.length - drill.asked.size}${talk(sec).unit}）`
+    : `${drill.n}つ目のかたまり（${drill.items.length}${talk(sec).unit}）\n最初のテスト`,
   learn: () => drill.resumed
-    ? `${drill.n}つ目のかたまりの続き\n覚える（${drill.pile.length}語、2分まで）`
-    : `覚える（${drill.pile.length}語、2分まで）`,
-  practice: () => `テスト（${drill.items.length}語、数えない）`,
+    ? `${drill.n}つ目のかたまりの続き\n覚える（${drill.pile.length}${talk(sec).unit}、2分まで）`
+    : `覚える（${drill.pile.length}${talk(sec).unit}、2分まで）`,
+  practice: () => `テスト（${drill.items.length}${talk(sec).unit}、数えない）`,
 };
 
 let readyTimer;
@@ -502,7 +594,7 @@ function afterTest() {
     : round.items.filter(w => round.answers.find(a => a.w === w.id)?.k === 'ng');
   if (round.mode === 'quiz') drill.quizDone = true;
   if (!missed.length) {
-    store.set('drill', null); // かたまりが終わったので、続きは残さない
+    forgetDrill(); // かたまりが終わったので、続きは残さない
     return enter('end');
   }
   drill.pile = drill.items;
@@ -522,27 +614,28 @@ function drawCard() {
   const word = current();
   const mode = round.mode;
   const learn = mode === 'learn';
-  $('count').textContent = learn ? `あと ${round.items.length}語`
+  const { unit, can } = talk(sec);
+  $('count').textContent = learn ? `あと ${round.items.length}${unit}`
     : mode === 'first' ? `${round.before + at + 1} / ${round.before + round.items.length}` : `${at + 1} / ${round.items.length}`;
   $('testTimer').hidden = mode === 'first';
   $('testTimer').classList.toggle('label', !learn);
-  if (mode === 'quiz') $('phase').textContent = '最初のテスト（言えたら1回に数える）';
+  if (mode === 'quiz') $('phase').textContent = `最初のテスト（${can}たら1回に数える）`;
   if (mode === 'practice') $('phase').textContent = `テスト ${drill.tries}回目（数えない）`;
   $('dots').hidden = mode === 'first';
-  $('no').lastChild.textContent = learn ? 'まだ' : '言えない';
-  $('yes').firstChild.textContent = learn ? '覚えた' : '言えた';
-  document.querySelector('.stamp.no').textContent = learn ? 'まだ' : '言えない';
-  document.querySelector('.stamp.yes').textContent = learn ? '覚えた' : '言えた';
+  const [no, yes] = learn ? ['まだ', '覚えた'] : [`${can}ない`, `${can}た`];
+  $('no').lastChild.textContent = no;
+  $('yes').firstChild.textContent = yes;
+  document.querySelector('.stamp.no').textContent = no;
+  document.querySelector('.stamp.yes').textContent = yes;
+  $('reveal').textContent = isSymbol(word) || isReading(word) ? 'タップで答え' : 'タップで意味';
+  $('speak').lastChild.textContent = isSymbol(word) ? '例を聞く' : isReading(word) ? '聞く' : '発音';
   $('undo').style.visibility = at && !learn ? 'visible' : 'hidden';
-  $('no-of').textContent = word.no;
-  delete $('word').dataset.id;
-  putHead($('word'), word, 0.75);
-  putPron($('pron'), word);
-  $('word').classList.toggle('long', word.en.length > 13);
+  putFront(word);
   drawDots(state.get(word.id)?.count ?? 0);
   const next = round.items[learn ? 1 : at + 1];
   if (next?.pic) picUrl(next.id); // 次の意味と見出しを先に読んでおく
   if (next?.head) picUrl(`${next.id}#h`);
+  if (next && pronKey(next)) picUrl(pronKey(next));
   setOpen(open);
 }
 
@@ -552,7 +645,7 @@ function setOpen(on) {
   const mean = $('mean');
   delete mean.dataset.id;
   mean.replaceChildren();
-  if (on) putMeaning(mean, current(), 0.5);
+  if (on) putAnswer(mean, current());
   $('reveal').hidden = on;
   $('judge').hidden = !on;
 }
@@ -817,11 +910,12 @@ function wordRow(w, right) {
   const ja = document.createElement('div');
   ja.className = 'ja';
   box.append(en);
-  if (w.ipa) {
+  if (pronKey(w)) {
     const pron = document.createElement('p');
     pron.className = 'pron';
     putPron(pron, w, false);
-    if (w.ipa) { waiting.set(pron, [w, putPron]); eye.observe(pron); }
+    waiting.set(pron, [w, putPron]);
+    eye.observe(pron);
     box.append(pron);
   }
   li.append(box);
@@ -836,6 +930,7 @@ function drawEnd() {
   const chunk = round.mode !== 'first';
   const n = progress(sec.words, state);
   const missLeft = n.miss;
+  const { noun, can } = talk(sec);
   const part = (id, title, list, right) => {
     $(id).hidden = !list.length;
     if (title) $(id).querySelector('h2').textContent = title;
@@ -847,25 +942,25 @@ function drawEnd() {
   if (chunk) {
     // かたまりが終わったとき。数えたのは、最初のテストで言えた単語だけ
     const { items, firstOk, cleared } = drill;
-    $('endCap').textContent = `${drill.n}つ目のかたまりを、全部言えました。1回に数えた単語`;
+    $('endCap').textContent = `${drill.n}つ目のかたまりを、全部${can}ました。1回に数えた${noun}`;
     $('endOk').textContent = firstOk.size;
     $('endOf').textContent = ` / ${items.length}`;
-    $('endNote').textContent = restNote(sec.words) || `できなかった単語は、あと ${missLeft}`;
+    $('endNote').textContent = restNote(sec) || `できなかった${noun}は、あと ${missLeft}`;
     part('endDone', '', items.filter(w => cleared.has(w.id)));
-    part('endGood', '最初のテストで言えた単語（1回に数えた）', items.filter(w => firstOk.has(w.id) && !cleared.has(w.id)), count);
-    part('endMiss', '最初のテストで言えなかった単語（数えない）', items.filter(w => !firstOk.has(w.id)), count);
+    part('endGood', `最初のテストで${can}た${noun}（1回に数えた）`, items.filter(w => firstOk.has(w.id) && !cleared.has(w.id)), count);
+    part('endMiss', `最初のテストで${can}なかった${noun}（数えない）`, items.filter(w => !firstOk.has(w.id)), count);
   } else {
     // 1周は何日かに分けて進めるので、終わったときは枠の全体を出す
-    $('endCap').textContent = `${sec.name}の1周が終わりました。言えた単語`;
+    $('endCap').textContent = `${sec.name}の1周が終わりました。${can}た${noun}`;
     $('endOk').textContent = n.know;
     $('endOf').textContent = ` / ${n.total}`;
-    $('endNote').textContent = missLeft ? '' : 'できなかった単語はありません';
+    $('endNote').textContent = missLeft ? '' : `できなかった${noun}はありません`;
     part('endDone', '', []);
     part('endGood', '', []);
-    part('endMiss', 'できなかった単語', having(sec.words, state, 'miss'), count);
+    part('endMiss', `できなかった${noun}`, having(sec.words, state, 'miss'), count);
   }
   $('more').hidden = !missLeft || Boolean(restUntil(sec.words, state));
-  $('more').textContent = chunk ? `次の${CHUNK}語` : DRILL;
+  $('more').textContent = chunk ? `次の${CHUNK}${talk(sec).unit}` : drillName(sec);
   $('end').querySelector('.scroll').scrollTop = 0;
   syncSoon();
 }
@@ -895,17 +990,17 @@ function drawList() {
     const back = document.createElement('button');
     back.type = 'button';
     back.textContent = '戻す';
-    back.setAttribute('aria-label', `${w.en} を、できなかった単語に戻す`);
+    back.setAttribute('aria-label', `${w.en} を、できなかった${talk(sec).noun}に戻す`);
     back.onclick = () => {
       const i = record('restore', { w: w.id });
       drawList();
-      toast(`${w.en} を、できなかった単語に戻しました`, '取り消す', () => { record('undo', { o: i }); drawList(); });
+      toast(`${w.en} を、できなかった${talk(sec).noun}に戻しました`, '取り消す', () => { record('undo', { o: i }); drawList(); });
       syncSoon(5000);
     };
     return wordRow(w, back);
   }));
   $('rowsEmpty').hidden = groups[tab].length > 0;
-  $('rowsEmpty').textContent = tab === 'miss' ? 'できなかった単語はありません' : 'まだありません';
+  $('rowsEmpty').textContent = tab === 'miss' ? `できなかった${talk(sec).noun}はありません` : 'まだありません';
 }
 
 $('tabMiss').onclick = () => { tab = 'miss'; drawList(); };
@@ -1075,6 +1170,13 @@ async function main() {
   store = await openStore({ name: DEMO ? 'tango-card-demo' : 'tango-card' });
   if (!store.get('device')) await store.set('device', `d${newId()}`).catch(() => {});
   if (DEMO) await startDemo();
+
+  // 前の版は、途中のかたまりを1つだけ覚えていた。暗記帳ごとの覚え方に移す
+  const old = store.get('drill');
+  if (old) {
+    if (!store.get('drills')) store.set('drills', { [old.key.split('/')[0]]: old });
+    store.set('drill', null);
+  }
 
   loadWords();
   shelfBook = store.get('book') ?? '';
